@@ -1,0 +1,14 @@
+{
+  "name": "pulsewave-music-arcade",
+  "version": "1.0.0",
+  "description": "Play any song in the world with daily auto-updating charts, built-in HTML5 arcade games, and an AI chatbot.",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

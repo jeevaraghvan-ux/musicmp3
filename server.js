@@ -1,0 +1,245 @@
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { searchMusic, proxyAudioStream, fetchLyrics } from './lib/music.js';
+import { getDailyCharts, refreshDailyCharts, startDailyScheduler } from './lib/dailyUpdater.js';
+import { generateChatReply, getNavyModels } from './lib/ai.js';
+import { queryGmshelfGames } from './lib/games.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const DATA_DIR = path.join(__dirname, 'data');
+const LIBRARY_FILE = path.join(DATA_DIR, 'user-library.json');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2'
+};
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store'
+  });
+  res.end(body);
+}
+
+async function readJsonBody(req, maxBytes = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('Invalid JSON body'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+async function readUserLibrary() {
+  try {
+    const raw = await fs.readFile(LIBRARY_FILE, 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return { liked: [], playlists: [], recent: [], highScores: {} };
+  }
+}
+
+async function writeUserLibrary(payload) {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const safe = {
+    liked: Array.isArray(payload.liked) ? payload.liked.slice(0, 500) : [],
+    playlists: Array.isArray(payload.playlists) ? payload.playlists.slice(0, 100) : [],
+    recent: Array.isArray(payload.recent) ? payload.recent.slice(0, 50) : [],
+    highScores: payload.highScores && typeof payload.highScores === 'object' ? payload.highScores : {}
+  };
+  await fs.writeFile(LIBRARY_FILE, JSON.stringify(safe, null, 2), 'utf8');
+  return safe;
+}
+
+async function serveStatic(res, pathname) {
+  let relPath = pathname === '/' ? '/index.html' : pathname;
+  try {
+    relPath = decodeURIComponent(relPath);
+  } catch {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
+
+  const normalized = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+  const fullPath = path.join(PUBLIC_DIR, normalized);
+
+  if (!fullPath.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
+  try {
+    const stat = await fs.stat(fullPath);
+    if (!stat.isFile()) throw new Error('Not a file');
+    const ext = path.extname(fullPath).toLowerCase();
+    const content = await fs.readFile(fullPath);
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600'
+    });
+    res.end(content);
+  } catch {
+    // SPA fallback for top-level routes
+    try {
+      const indexHtml = await fs.readFile(path.join(PUBLIC_DIR, 'index.html'));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(indexHtml);
+    } catch {
+      res.writeHead(404);
+      res.end('Not Found');
+    }
+  }
+}
+
+export function createAppServer() {
+  return http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const { pathname, searchParams } = urlObj;
+
+    try {
+      if (pathname === '/api/health' && req.method === 'GET') {
+        return sendJson(res, 200, { ok: true, time: new Date().toISOString() });
+      }
+
+      if (pathname === '/api/daily' && req.method === 'GET') {
+        const charts = await getDailyCharts();
+        return sendJson(res, 200, charts);
+      }
+
+      if (pathname === '/api/daily/refresh' && req.method === 'POST') {
+        const charts = await refreshDailyCharts();
+        return sendJson(res, 200, charts);
+      }
+
+      if (pathname === '/api/search' && req.method === 'GET') {
+        const q = searchParams.get('q') || '';
+        const mode = searchParams.get('mode') || 'smart';
+        if (!q.trim()) {
+          return sendJson(res, 200, { query: q, results: [] });
+        }
+        const results = await searchMusic(q, mode);
+        return sendJson(res, 200, { query: q, mode, results });
+      }
+
+      if (pathname === '/api/stream' && req.method === 'GET') {
+        return await proxyAudioStream(req, res, searchParams);
+      }
+
+      if (pathname === '/api/lyrics' && req.method === 'GET') {
+        const artist = searchParams.get('artist') || '';
+        const title = searchParams.get('title') || '';
+        const lyrics = await fetchLyrics(artist, title);
+        return sendJson(res, 200, lyrics);
+      }
+
+      if (pathname === '/api/ai/models' && req.method === 'GET') {
+        const models = await getNavyModels();
+        return sendJson(res, 200, {
+          models,
+          hasEnvKey: Boolean(process.env.NAVY_API_KEY || process.env.API_NAVY_KEY)
+        });
+      }
+
+      if (pathname === '/api/games' && req.method === 'GET') {
+        const source = searchParams.get('source') || 'all';
+        const search = searchParams.get('search') || '';
+        const limit = searchParams.get('limit') || '120';
+        const data = await queryGmshelfGames({ source, search, limit });
+        return sendJson(res, 200, data);
+      }
+
+      if (pathname === '/api/chat' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = await generateChatReply({
+          messages: body.messages,
+          config: body.config || {}
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/api/library' && req.method === 'GET') {
+        const lib = await readUserLibrary();
+        return sendJson(res, 200, lib);
+      }
+
+      if (pathname === '/api/library' && req.method === 'PUT') {
+        const body = await readJsonBody(req, 4 * 1024 * 1024);
+        const saved = await writeUserLibrary(body);
+        return sendJson(res, 200, saved);
+      }
+
+      if (pathname.startsWith('/api/')) {
+        return sendJson(res, 404, { error: 'API endpoint not found' });
+      }
+
+      return await serveStatic(res, pathname);
+    } catch (err) {
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: err?.message || 'Internal server error' });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+if (isMain) {
+  try {
+    process.loadEnvFile();
+  } catch {
+    // No .env file present
+  }
+  const port = Number(process.env.PORT) || 3000;
+  const server = createAppServer();
+
+  startDailyScheduler();
+
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`\n  PulseWave Music + Arcade + AI running at http://localhost:${port}\n`);
+  });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      const fallbackPort = port + 1;
+      console.log(`Port ${port} busy, trying ${fallbackPort}...`);
+      server.listen(fallbackPort, '127.0.0.1', () => {
+        console.log(`\n  PulseWave Music + Arcade + AI running at http://localhost:${fallbackPort}\n`);
+      });
+    } else {
+      console.error(err);
+      process.exit(1);
+    }
+  });
+}

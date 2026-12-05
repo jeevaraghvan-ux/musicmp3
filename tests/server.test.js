@@ -1,0 +1,90 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createAppServer } from '../server.js';
+
+let server;
+let baseUrl;
+
+before(async () => {
+  server = createAppServer();
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      baseUrl = `http://127.0.0.1:${addr.port}`;
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+describe('PulseWave API & Static Routes', () => {
+  it('GET /api/health returns ok:true', async () => {
+    const res = await fetch(`${baseUrl}/api/health`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+  });
+
+  it('GET / serves index.html', async () => {
+    const res = await fetch(`${baseUrl}/`);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /PulseWave/);
+    assert.match(html, /GMSHELF ARCADE/);
+  });
+
+  it('GET /api/daily returns daily auto-updating charts', async () => {
+    const res = await fetch(`${baseUrl}/api/daily`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(data.dayKey);
+    assert.ok(data.lastUpdated);
+    assert.ok(Array.isArray(data.topGlobal));
+    assert.ok(data.topGlobal.length > 0, 'topGlobal should contain tracks');
+    assert.ok(Array.isArray(data.dailyMix));
+  });
+
+  it('GET /api/search finds songs via x8rr/ytm MP3 search or fallback', async () => {
+    const res = await fetch(`${baseUrl}/api/search?q=${encodeURIComponent('Blinding Lights')}`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(Array.isArray(data.results));
+    assert.ok(data.results.length > 0, 'search results should not be empty');
+    assert.ok(data.results[0].title);
+    assert.ok(data.results[0].artist);
+  });
+
+  it('GET /api/games returns Gmshelf catalog', async () => {
+    const res = await fetch(`${baseUrl}/api/games?limit=20`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(data.totalCatalog > 0, 'Gmshelf catalog should have games');
+    assert.ok(Array.isArray(data.games));
+    assert.ok(data.games.length > 0);
+    assert.match(data.games[0].url, /^https:\/\/raw\.githack\.com\/gmshelf\//);
+  });
+
+  it('GET /api/ai/models returns api.navy model list', async () => {
+    const res = await fetch(`${baseUrl}/api/ai/models`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(Array.isArray(data.models));
+    assert.ok(data.models.length > 0);
+  });
+
+  it('POST /api/chat answers questions cleanly', async () => {
+    const res = await fetch(`${baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: 'What is 12 * 12?' }]
+      })
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(typeof data.reply === 'string' && data.reply.includes('144'));
+  });
+});
