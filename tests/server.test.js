@@ -96,7 +96,7 @@ describe('PulseWave API & Static Routes', () => {
     assert.ok(Array.isArray(modelsData.models) && modelsData.models.length > 0);
   });
 
-  it('Serves Scramjet, Stomp, Epoxy, libcurl, oneko, and all frontend JS modules', async () => {
+  it('Serves Scramjet, Stomp, Epoxy, libcurl, oneko, lame, and all frontend JS modules', async () => {
     for (const p of [
       '/js/app.js',
       '/js/chat.js',
@@ -105,6 +105,8 @@ describe('PulseWave API & Static Routes', () => {
       '/js/backgrounds.js',
       '/js/visualizer.js',
       '/sw-scramjet.js',
+      '/vendor/lame/lame.min.js',
+      '/vendor/lame/browser-id3-writer.min.js',
       '/vendor/stomp/controller.mjs',
       '/vendor/proxy/epoxy.mjs',
       '/vendor/proxy/libcurl.mjs',
@@ -112,6 +114,24 @@ describe('PulseWave API & Static Routes', () => {
     ]) {
       const res = await fetch(`${baseUrl}${p}`);
       assert.equal(res.status, 200, `${p} should return 200`);
+    }
+  });
+
+  it('GET /api/download-info resolves direct CORS URLs under VERCEL=1', async () => {
+    const prev = process.env.VERCEL;
+    process.env.VERCEL = '1';
+    try {
+      const res = await fetch(
+        `${baseUrl}/api/download-info?q=${encodeURIComponent('Don Toliver VOGUE')}&title=VOGUE`
+      );
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.equal(data.mode, 'direct');
+      assert.ok(data.videoId);
+      assert.ok(Array.isArray(data.directUrls) && data.directUrls.length > 0);
+    } finally {
+      if (prev === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prev;
     }
   });
 

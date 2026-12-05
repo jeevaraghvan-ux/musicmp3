@@ -1,8 +1,8 @@
-import { MiniVisualizer } from './visualizer.js?v=20261205r6';
-import { initGames } from './games.js?v=20261205r6';
-import { initChat } from './chat.js?v=20261205r6';
-import { initBackgrounds } from './backgrounds.js?v=20261205r6';
-import { initProxy } from './proxy.js?v=20261205r6';
+import { MiniVisualizer } from './visualizer.js?v=20261205r7';
+import { initGames } from './games.js?v=20261205r7';
+import { initChat } from './chat.js?v=20261205r7';
+import { initBackgrounds } from './backgrounds.js?v=20261205r7';
+import { initProxy } from './proxy.js?v=20261205r7';
 
 const LIB_STORAGE_KEY = 'pulsewave_library_v1';
 const ONEKO_KEY = 'pulsewave_oneko_v1';
@@ -50,7 +50,7 @@ function withTimeout(promise, ms, label = 'Request timed out') {
   });
 }
 
-function loadExternalScript(src, timeoutMs = 8000) {
+function loadExternalScript(src, timeoutMs = 6000) {
   return withTimeout(
     new Promise((resolve, reject) => {
       if (document.querySelector(`script[data-ext-src="${src}"]`)) {
@@ -67,6 +67,69 @@ function loadExternalScript(src, timeoutMs = 8000) {
     timeoutMs,
     `Timed out loading ${src}`
   );
+}
+
+function looksLikeAudioBuffer(buf) {
+  if (!buf || buf.byteLength < 8192) return false;
+  const b = new Uint8Array(buf, 0, Math.min(16, buf.byteLength));
+  // Reject HTML / JSON / plain text pages
+  if (b[0] === 0x3c || b[0] === 0x7b) return false;
+  // MP4/M4A ftyp box at offset 4
+  if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return true;
+  // ID3 MP3 or ADTS/MPEG frame sync
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) return true;
+  if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return true;
+  // Ogg / WebM / RIFF / FLAC
+  if (b[0] === 0x4f && b[1] === 0x67 && b[2] === 0x67 && b[3] === 0x53) return true;
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return true;
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) return true;
+  if (b[0] === 0x66 && b[1] === 0x4c && b[2] === 0x61 && b[3] === 0x43) return true;
+  return true;
+}
+
+async function fetchDirectUrlWithProgress(url, onProgress) {
+  const controller = new AbortController();
+  const headerTimer = setTimeout(() => controller.abort(new Error('Mirror timeout')), 10000);
+  let res;
+  try {
+    res = await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(headerTimer);
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('text/plain')) {
+    throw new Error(`Invalid content-type: ${ct}`);
+  }
+
+  const total = Number(res.headers.get('content-length') || 0);
+  if (!res.body) {
+    const buf = await res.arrayBuffer();
+    if (!looksLikeAudioBuffer(buf)) throw new Error('Invalid audio payload');
+    return buf;
+  }
+
+  const reader = res.body.getReader();
+  const chunks = [];
+  let loaded = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.byteLength;
+    if (total > 0) {
+      onProgress?.(Math.min(99, Math.round((loaded / total) * 100)));
+    }
+  }
+
+  const out = new Uint8Array(loaded);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.byteLength;
+  }
+  if (!looksLikeAudioBuffer(out.buffer)) throw new Error('Mirror returned non-audio response');
+  return out.buffer;
 }
 
 let epoxyDlClient = null;
@@ -118,70 +181,90 @@ async function fetchViaWispEpoxy(targetUrl) {
     }
 
     const r = new Response(resp.body, { status: resp.status });
-    return withTimeout(r.arrayBuffer(), 20000, 'Audio download stream timed out');
+    const buf = await withTimeout(r.arrayBuffer(), 20000, 'Audio download stream timed out');
+    if (!looksLikeAudioBuffer(buf)) throw new Error('Wisp returned non-audio payload');
+    return buf;
   }
   throw new Error('Too many redirects');
 }
 
+async function resolveVideoIdInBrowser(baseUrl, params) {
+  let vid = params.get('videoId');
+  if (vid) return vid;
+
+  const q = params.get('q') || '';
+  try {
+    const res = await fetch(`${baseUrl}/api/resolve?q=${encodeURIComponent(q)}`, {
+      signal: AbortSignal.timeout(5000)
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.videoId) return data.videoId;
+    }
+  } catch {
+    // Try direct browser Invidious search
+  }
+
+  try {
+    const inv = await fetch(
+      `https://yt.chocolatemoo53.com/api/v1/search?q=${encodeURIComponent(`${q} audio`)}&type=video`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    if (inv.ok) {
+      const list = await inv.json();
+      if (Array.isArray(list) && list[0]?.videoId) return list[0].videoId;
+    }
+  } catch {
+    // Ignore
+  }
+  return '';
+}
+
 async function fetchAudioViaClientWisp(baseUrl, params, onStatus) {
   onStatus?.('Switching to Wisp relay...');
-  let vid = params.get('videoId');
-  if (!vid) {
-    const res = await withTimeout(
-      fetch(`${baseUrl}/api/resolve?q=${encodeURIComponent(params.get('q') || '')}`),
-      8000,
-      'Track lookup timed out'
-    );
-    const data = await res.json();
-    vid = data.videoId;
-  }
-  if (!vid) throw new Error('Could not resolve videoId for download');
+  const vid = await resolveVideoIdInBrowser(baseUrl, params);
+  if (!vid) throw new Error('Could not find track audio source');
 
-  const hosts = ['yt.chocolatemoo53.com', 'inv.nadeko.net', 'yewtu.be'];
+  const hosts = ['yt.chocolatemoo53.com', 'inv.nadeko.net'];
   for (const host of hosts) {
     try {
-      const infoRes = await withTimeout(
-        fetch(`https://${host}/api/v1/videos/${encodeURIComponent(vid)}?fields=adaptiveFormats`),
-        5000,
-        'Mirror API timed out'
+      const infoRes = await fetch(
+        `https://${host}/api/v1/videos/${encodeURIComponent(vid)}?local=true&fields=adaptiveFormats`,
+        { signal: AbortSignal.timeout(5000) }
       );
       if (infoRes.ok) {
         const info = await infoRes.json();
         const af = (info.adaptiveFormats || []).find((f) => f.url && (f.type || '').includes('audio/mp4'));
         if (af?.url) {
           const buf = await fetchViaWispEpoxy(af.url);
-          if (buf.byteLength > 10000) return { buffer: buf, audioFormat: 'mp4' };
+          return { buffer: buf, audioFormat: 'mp4' };
         }
       }
     } catch {
       // Try proxied latest_version through Wisp
     }
+    const fallbackUrl =
+      host === 'yt.chocolatemoo53.com'
+        ? `https://yt-comp1.chocolatemoo53.com/companion/latest_version?id=${encodeURIComponent(vid)}&itag=140&local=true`
+        : `https://${host}/latest_version?id=${encodeURIComponent(vid)}&itag=140&local=true`;
     try {
-      const buf = await fetchViaWispEpoxy(
-        `https://${host}/latest_version?id=${encodeURIComponent(vid)}&itag=140&local=true`
-      );
-      if (buf.byteLength > 10000) return { buffer: buf, audioFormat: 'mp4' };
+      const buf = await fetchViaWispEpoxy(fallbackUrl);
+      return { buffer: buf, audioFormat: 'mp4' };
     } catch {
       // Try next host
     }
   }
-  throw new Error('All download mirrors timed out — try again or use a local server');
+  throw new Error('Could not download audio from any mirror');
 }
 
-async function fetchDownloadBuffer(baseUrl, params, onProgress, onStatus) {
+async function fetchViaServerDownload(baseUrl, params, onProgress) {
   const CHUNK_SIZE = 2 * 1024 * 1024;
-  let firstRes;
-  try {
-    firstRes = await fetch(`${baseUrl}/api/download?${params.toString()}`, {
-      headers: { Range: `bytes=0-${CHUNK_SIZE - 1}` },
-      signal: AbortSignal.timeout(10000)
-    });
-  } catch {
-    return fetchAudioViaClientWisp(baseUrl, params, onStatus);
-  }
-
+  const firstRes = await fetch(`${baseUrl}/api/download?${params.toString()}`, {
+    headers: { Range: `bytes=0-${CHUNK_SIZE - 1}` },
+    signal: AbortSignal.timeout(9000)
+  });
   if (!firstRes.ok && firstRes.status !== 206) {
-    return fetchAudioViaClientWisp(baseUrl, params, onStatus);
+    throw new Error(`Server download HTTP ${firstRes.status}`);
   }
 
   const audioFormat = (firstRes.headers.get('x-audio-format') || '').toLowerCase();
@@ -194,7 +277,9 @@ async function fetchDownloadBuffer(baseUrl, params, onProgress, onStatus) {
   const match = /^bytes\s+\d+-(\d+)\/(\d+)$/i.exec(contentRange);
 
   if (firstRes.status === 200 || !match) {
-    return { buffer: await firstRes.arrayBuffer(), audioFormat };
+    const buf = await firstRes.arrayBuffer();
+    if (!looksLikeAudioBuffer(buf)) throw new Error('Invalid server audio');
+    return { buffer: buf, audioFormat };
   }
 
   const endByte = Number(match[1]);
@@ -205,18 +290,11 @@ async function fetchDownloadBuffer(baseUrl, params, onProgress, onStatus) {
 
   while (offset < totalBytes) {
     const nextEnd = Math.min(offset + CHUNK_SIZE - 1, totalBytes - 1);
-    let r;
-    try {
-      r = await fetch(`${baseUrl}/api/download?${params.toString()}`, {
-        headers: { Range: `bytes=${offset}-${nextEnd}` },
-        signal: AbortSignal.timeout(10000)
-      });
-    } catch {
-      return fetchAudioViaClientWisp(baseUrl, params, onStatus);
-    }
-    if (!r.ok && r.status !== 206) {
-      return fetchAudioViaClientWisp(baseUrl, params, onStatus);
-    }
+    const r = await fetch(`${baseUrl}/api/download?${params.toString()}`, {
+      headers: { Range: `bytes=${offset}-${nextEnd}` },
+      signal: AbortSignal.timeout(9000)
+    });
+    if (!r.ok && r.status !== 206) throw new Error(`Chunk HTTP ${r.status}`);
     parts.push(new Uint8Array(await r.arrayBuffer()));
     offset = nextEnd + 1;
     onProgress?.(Math.min(99, Math.round((offset / totalBytes) * 100)));
@@ -231,6 +309,56 @@ async function fetchDownloadBuffer(baseUrl, params, onProgress, onStatus) {
   return { buffer: combined.buffer, audioFormat };
 }
 
+async function fetchDownloadBuffer(baseUrl, params, onProgress, onStatus) {
+  let info = null;
+  try {
+    const infoRes = await fetch(`${baseUrl}/api/download-info?${params.toString()}`, {
+      signal: AbortSignal.timeout(6000)
+    });
+    if (infoRes.ok) info = await infoRes.json();
+  } catch {
+    // Proceed to direct / server fallback
+  }
+
+  // Local / VPS server with yt-dlp + ffmpeg: get pre-tagged 320kbps MP3 directly
+  if (info?.mode === 'mp3') {
+    return fetchViaServerDownload(baseUrl, params, onProgress);
+  }
+
+  // Serverless (Vercel): 1) Try direct browser fetch to CORS-enabled CDN URLs (no Vercel timeout/limit!)
+  if (info?.videoId && !params.get('videoId')) {
+    params.set('videoId', info.videoId);
+  }
+  const directCandidates = [...(info?.directUrls || [])];
+  if (!directCandidates.length) {
+    const vid = await resolveVideoIdInBrowser(baseUrl, params);
+    if (vid) {
+      if (!params.get('videoId')) params.set('videoId', vid);
+      for (const comp of ['yt-comp1', 'yt-comp2', 'yt-comp3', 'yt-comp5']) {
+        directCandidates.push(
+          `https://${comp}.chocolatemoo53.com/companion/latest_version?id=${encodeURIComponent(vid)}&itag=140&local=true`
+        );
+      }
+    }
+  }
+  for (const directUrl of directCandidates) {
+    try {
+      const buf = await fetchDirectUrlWithProgress(directUrl, onProgress);
+      return { buffer: buf, audioFormat: 'mp4' };
+    } catch {
+      // Try next direct URL
+    }
+  }
+
+  // 2) Try server /api/download chunked proxy
+  try {
+    return await fetchViaServerDownload(baseUrl, params, onProgress);
+  } catch {
+    // 3) Final fallback: client-side Epoxy/Wisp relay
+    return fetchAudioViaClientWisp(baseUrl, params, onStatus);
+  }
+}
+
 function floatToInt16(floatArr) {
   const out = new Int16Array(floatArr.length);
   for (let i = 0; i < floatArr.length; i++) {
@@ -240,10 +368,12 @@ function floatToInt16(floatArr) {
   return out;
 }
 
-const MP3_WORKER_SRC = `
+function createMp3WorkerSource() {
+  const lameUrl = `${location.origin}/vendor/lame/lame.min.js`;
+  return `
 self.onmessage = function(e) {
   try {
-    importScripts('https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js');
+    importScripts(${JSON.stringify(lameUrl)});
     var d = e.data;
     var left = new Int16Array(d.left);
     var right = d.channels > 1 ? new Int16Array(d.right) : left;
@@ -274,10 +404,13 @@ self.onmessage = function(e) {
   }
 };
 `;
+}
 
 function encodeMp3InWorker(left, right, channels, sampleRate, onProgress) {
   return new Promise((resolve, reject) => {
-    const blobUrl = URL.createObjectURL(new Blob([MP3_WORKER_SRC], { type: 'application/javascript' }));
+    const blobUrl = URL.createObjectURL(
+      new Blob([createMp3WorkerSource()], { type: 'application/javascript' })
+    );
     const worker = new Worker(blobUrl);
     const cleanup = () => {
       worker.terminate();
@@ -331,7 +464,7 @@ async function encodeBufferToTaggedMp3(arrayBuffer, track, onProgress) {
   let rawBlob = new Blob([mp3Buffer], { type: 'audio/mpeg' });
 
   try {
-    await loadExternalScript('https://cdn.jsdelivr.net/npm/browser-id3-writer@4.4.0/dist/browser-id3-writer.min.js', 4000);
+    await loadExternalScript('/vendor/lame/browser-id3-writer.min.js', 4000);
     if (window.ID3Writer) {
       const writer = new window.ID3Writer(mp3Buffer);
       if (track.title) writer.setFrame('TIT2', track.title);
@@ -341,7 +474,7 @@ async function encodeBufferToTaggedMp3(arrayBuffer, track, onProgress) {
       rawBlob = writer.getBlob();
     }
   } catch {
-    // Keep untagged MP3 if ID3 tagger fails/times out
+    // Keep untagged MP3 if ID3 tagger fails
   }
   return rawBlob;
 }
@@ -369,24 +502,31 @@ async function downloadTrack(track) {
     );
 
     let blob;
+    let ext = 'mp3';
     if (audioFormat === 'mp3') {
       blob = new Blob([buffer], { type: 'audio/mpeg' });
     } else {
-      setDownloadPill(`Converting "${label}" to MP3... 0%`);
-      blob = await encodeBufferToTaggedMp3(buffer, track, (pct) => {
-        setDownloadPill(`Converting "${label}" to MP3... ${pct}%`);
-      });
+      try {
+        setDownloadPill(`Converting "${label}" to MP3... 0%`);
+        blob = await encodeBufferToTaggedMp3(buffer, track, (pct) => {
+          setDownloadPill(`Converting "${label}" to MP3... ${pct}%`);
+        });
+      } catch {
+        // Never lose the download if Web Audio / Worker fails on an edge codec
+        blob = new Blob([buffer], { type: 'audio/mp4' });
+        ext = 'm4a';
+      }
     }
 
     const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = blobUrl;
-    a.download = `${label.replace(/[<>:"/\\|?*]/g, '')}.mp3`;
+    a.download = `${label.replace(/[<>:"/\\|?*]/g, '')}.${ext}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
-    setDownloadPill(`Saved "${label}.mp3"`, 4000);
+    setDownloadPill(`Saved "${label}.${ext}"`, 4000);
   } catch (err) {
     setDownloadPill(`Download failed: ${err.message}`, 5000);
     showToast(err.message);

@@ -10,6 +10,7 @@ import {
   getArtistTopTracks,
   proxyAudioStream,
   downloadTaggedMp3,
+  getDownloadInfo,
   fetchLyrics,
   resolvePlayback
 } from './lib/music.js';
@@ -220,6 +221,15 @@ export async function handleRequest(req, res) {
 
     if (pathname === '/api/download' && req.method === 'GET') {
       return await downloadTaggedMp3(req, res, searchParams);
+    }
+
+    if (pathname === '/api/download-info' && req.method === 'GET') {
+      const info = await getDownloadInfo({
+        videoId: searchParams.get('videoId') || '',
+        query: searchParams.get('q') || '',
+        title: searchParams.get('title') || ''
+      });
+      return sendJson(res, 200, info);
     }
 
     if (pathname === '/api/lyrics' && req.method === 'GET') {
