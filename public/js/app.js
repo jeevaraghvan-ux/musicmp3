@@ -217,12 +217,24 @@ function updateLikedCount() {
 }
 
 /* ---------- Navigation ---------- */
-function switchView(viewName) {
+const viewHistory = ['discover'];
+
+function switchView(viewName, pushHist = true) {
+  if (pushHist && state.view !== viewName) {
+    viewHistory.push(viewName);
+    if (viewHistory.length > 20) viewHistory.shift();
+  }
   state.view = viewName;
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${viewName}`));
-  document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.view === viewName));
-  document.getElementById('sidebar').classList.remove('open');
+  document.querySelectorAll('.nav-pill-btn').forEach((n) => n.classList.toggle('active', n.dataset.view === viewName));
   if (viewName === 'library') renderLibraryView();
+}
+
+function updateGreeting() {
+  const el = document.getElementById('home-greeting');
+  if (!el) return;
+  const hr = new Date().getHours();
+  el.textContent = hr < 12 ? 'good morning' : hr < 18 ? 'good afternoon' : 'good evening';
 }
 
 /* ---------- Audio Player ---------- */
@@ -251,21 +263,22 @@ async function playCurrent() {
 
   const titleEl = document.getElementById('player-title');
   const artistEl = document.getElementById('player-artist');
+  const artWrapEl = document.getElementById('player-art-wrap');
   const artEl = document.getElementById('player-art');
-  const placeholderEl = document.getElementById('player-art-placeholder');
+  const likeBtn = document.getElementById('btn-like-current');
   const playBtn = document.getElementById('btn-play-pause');
 
+  titleEl.classList.remove('idle');
   titleEl.textContent = track.title;
   artistEl.textContent = `Loading audio • ${track.artist}`;
   playBtn.textContent = '⏳';
+  if (likeBtn) likeBtn.style.display = 'grid';
 
   if (track.artwork) {
     artEl.src = track.artwork;
-    artEl.style.display = 'block';
-    placeholderEl.style.display = 'none';
+    artWrapEl.style.display = 'block';
   } else {
-    artEl.style.display = 'none';
-    placeholderEl.style.display = 'grid';
+    artWrapEl.style.display = 'none';
   }
 
   updatePlayerLikeButton();
@@ -412,10 +425,7 @@ async function loadDailyCharts(force = false) {
   const metaEl = document.getElementById('daily-status-meta');
   const syncBtn = document.getElementById('btn-sync-daily');
   try {
-    if (force) {
-      syncBtn.textContent = 'Syncing...';
-      syncBtn.disabled = true;
-    }
+    if (force && metaEl) metaEl.textContent = 'syncing...';
     const res = await fetch(force ? '/api/daily/refresh' : '/api/daily', {
       method: force ? 'POST' : 'GET'
     });
@@ -423,29 +433,39 @@ async function loadDailyCharts(force = false) {
     if (!res.ok) throw new Error(data.error || 'Daily sync failed');
     state.daily = data;
 
-    document.getElementById('hero-date-label').textContent = data.dateLabel || 'Today';
-    document.getElementById('today-badge').textContent = `Synced • ${data.dateLabel || 'Today'}`;
-    const updatedTime = data.lastUpdated
-      ? new Date(data.lastUpdated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      : 'just now';
-    metaEl.textContent = `Updated ${data.dateLabel} at ${updatedTime}. Refreshes automatically every 24h.`;
+    const dateEl = document.getElementById('hero-date-label');
+    if (dateEl) dateEl.textContent = data.dateLabel || '';
+    if (metaEl) metaEl.textContent = force ? 'synced!' : 'daily sync';
 
-    renderHeroArtStack(data.topGlobal || []);
+    renderNewReleases(data.newReleases || []);
     renderDiscoverGrid();
     if (force) showToast("Today's global music charts updated!");
   } catch (err) {
-    metaEl.textContent = `Sync notice: ${err.message}`;
+    if (metaEl) metaEl.textContent = 'sync retry';
   } finally {
-    syncBtn.textContent = 'Sync Now';
-    syncBtn.disabled = false;
+    if (syncBtn) syncBtn.disabled = false;
   }
 }
 
-function renderHeroArtStack(tracks) {
-  const stack = document.getElementById('hero-art-stack');
-  const arts = tracks.filter((t) => t.artwork).slice(0, 4);
-  stack.innerHTML = arts
-    .map((t) => `<img src="${escapeHtml(t.artwork)}" alt="" loading="lazy" />`)
+function renderNewReleases(albums) {
+  const strip = document.getElementById('new-releases-strip');
+  if (!strip) return;
+  if (!albums.length) {
+    strip.innerHTML = '<div class="muted">Loading new releases...</div>';
+    return;
+  }
+  strip.innerHTML = albums
+    .map(
+      (al) => `
+    <div class="release-card" data-release-id="${escapeHtml(al.id)}">
+      <div class="release-art-wrap">
+        <img src="${escapeHtml(al.artwork)}" alt="${escapeHtml(al.title)}" loading="lazy" />
+        <button class="release-play-fab" title="Open &amp; Play Album">▶</button>
+      </div>
+      <div class="release-title" title="${escapeHtml(al.title)}">${escapeHtml(al.title)}</div>
+      <div class="release-sub" title="${escapeHtml(al.artist)}">${escapeHtml(al.artist)}${al.year ? ` · ${escapeHtml(al.year)}` : ''}</div>
+    </div>`
+    )
     .join('');
 }
 
@@ -456,47 +476,40 @@ function getDiscoverTracks() {
   return state.daily.genres?.[state.activeGenre]?.tracks || [];
 }
 
-function renderDiscoverGrid() {
-  const grid = document.getElementById('discover-grid');
-  const titleEl = document.getElementById('discover-section-title');
-  const titles = {
-    topGlobal: '🔥 Top Global Today',
-    dailyMix: '⚡ Today’s Blended Daily Mix',
-    pop: '✨ Pop Hits Today',
-    hiphop: '🎤 Hip-Hop & Rap Charts',
-    rnb: '💜 R&B & Soul Charts',
-    electronic: '🎛 Electronic & Dance',
-    rock: '🎸 Rock & Alt',
-    lofi: '🌙 Lo-Fi & Focus (Daily Rotation)'
-  };
-  titleEl.textContent = titles[state.activeGenre] || 'Daily Charts';
-
-  const tracks = getDiscoverTracks();
-  if (!tracks.length) {
-    grid.innerHTML = '<div class="muted">Loading today’s tracks...</div>';
-    return;
-  }
-
+function renderHitsInto(container, tracks, listKey) {
   const activeId = currentTrack()?.id;
-  grid.innerHTML = tracks
+  container.innerHTML = tracks
     .map(
       (t, idx) => `
-    <div class="track-card ${activeId === t.id ? 'playing' : ''}" data-track-id="${escapeHtml(t.id)}" data-idx="${idx}">
-      <div class="card-art-wrap">
-        <img src="${escapeHtml(t.artwork)}" alt="${escapeHtml(t.title)}" loading="lazy" />
-        <span class="card-rank">#${idx + 1}</span>
-        <button class="card-play-fab" data-action="play" title="Play">▶</button>
+    <div class="hit-item ${activeId === t.id ? 'playing' : ''}" data-track-id="${escapeHtml(t.id)}" data-idx="${idx}" data-list="${listKey}">
+      <img src="${escapeHtml(t.artwork)}" alt="${escapeHtml(t.title)}" loading="lazy" />
+      <div class="hit-meta">
+        <div class="hit-title-row">
+          <span class="hit-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</span>
+          ${t.explicit ? '<span class="explicit-badge">E</span>' : ''}
+        </div>
+        <div class="hit-artist" title="${escapeHtml(t.artist)}">${escapeHtml(t.artist)}</div>
       </div>
-      <div class="card-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</div>
-      <div class="card-artist" title="${escapeHtml(t.artist)}">${escapeHtml(t.artist)}</div>
-      <div class="card-actions-row">
-        <button class="mini-action-btn" data-action="queue">+ Queue</button>
-        <button class="mini-action-btn" data-action="playlist">+ Playlist</button>
-        <button class="mini-action-btn" data-action="like">${isLiked(t.id) ? '♥' : '♡'}</button>
+      <div class="hit-right">
+        <div class="hit-hover-actions">
+          <button class="mini-action-btn" data-action="queue" title="Add to queue">+</button>
+          <button class="mini-action-btn" data-action="like" title="Like">${isLiked(t.id) ? '♥' : '♡'}</button>
+        </div>
+        <span class="hit-duration">${formatDurationMs(t.durationMs)}</span>
       </div>
     </div>`
     )
     .join('');
+}
+
+function renderDiscoverGrid() {
+  const grid = document.getElementById('discover-grid');
+  const tracks = getDiscoverTracks();
+  if (!tracks.length) {
+    grid.innerHTML = '<div class="muted">Loading top hits...</div>';
+    return;
+  }
+  renderHitsInto(grid, tracks, 'discover');
 }
 
 function renderRecent() {
@@ -508,7 +521,7 @@ function renderRecent() {
     return;
   }
   header.style.display = 'flex';
-  renderTrackRows(listEl, state.recent.slice(0, 8), 'recent');
+  renderHitsInto(listEl, state.recent.slice(0, 10), 'recent');
 }
 
 function renderTrackRows(container, tracks, listKey) {
@@ -600,10 +613,13 @@ async function performSearch(query, autoPlayFirst = false) {
       albumsList.innerHTML = state.searchAlbums
         .map(
           (al) => `
-        <div class="album-card" data-album-id="${escapeHtml(al.id)}">
-          <img src="${escapeHtml(al.artwork)}" alt="${escapeHtml(al.title)}" loading="lazy" />
-          <div class="card-title" title="${escapeHtml(al.title)}">${escapeHtml(al.title)}</div>
-          <div class="card-artist" title="${escapeHtml(al.artist)}">${escapeHtml(al.artist)}${al.year ? ` • ${al.year}` : ''}</div>
+        <div class="release-card" data-album-id="${escapeHtml(al.id)}">
+          <div class="release-art-wrap">
+            <img src="${escapeHtml(al.artwork)}" alt="${escapeHtml(al.title)}" loading="lazy" />
+            <button class="release-play-fab" title="Open Album">▶</button>
+          </div>
+          <div class="release-title" title="${escapeHtml(al.title)}">${escapeHtml(al.title)}</div>
+          <div class="release-sub" title="${escapeHtml(al.artist)}">${escapeHtml(al.artist)}${al.year ? ` · ${al.year}` : ''}</div>
         </div>`
         )
         .join('');
@@ -628,17 +644,7 @@ async function performSearch(query, autoPlayFirst = false) {
 
 /* ---------- Library & Playlists ---------- */
 function renderSidebarPlaylists() {
-  const el = document.getElementById('sidebar-playlists');
-  if (!state.playlists.length) {
-    el.innerHTML = '<div class="muted" style="font-size:0.78rem;padding:4px 8px;">No playlists yet</div>';
-    return;
-  }
-  el.innerHTML = state.playlists
-    .map(
-      (pl, idx) =>
-        `<button class="sidebar-pl-btn" data-open-pl="${idx}">🎵 ${escapeHtml(pl.name)} (${pl.tracks.length})</button>`
-    )
-    .join('');
+  // Sidebar removed in clean top-nav layout; playlists shown under Library
 }
 
 function createPlaylist(name, initialTrack = null) {
@@ -881,24 +887,22 @@ function handleTrackInteraction(e, listOverride = null) {
 
 function setupEvents() {
   // Navigation
-  document.querySelectorAll('.nav-item').forEach((btn) => {
+  document.querySelectorAll('.nav-pill-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
-  document.querySelectorAll('[data-jump]').forEach((btn) => {
-    btn.addEventListener('click', () => switchView(btn.dataset.jump));
-  });
-  document.getElementById('mobile-menu-btn').addEventListener('click', () => {
-    document.getElementById('sidebar').classList.toggle('open');
+  document.getElementById('btn-nav-back')?.addEventListener('click', () => {
+    if (viewHistory.length > 1) {
+      viewHistory.pop();
+      switchView(viewHistory[viewHistory.length - 1], false);
+    } else {
+      switchView('discover', false);
+    }
   });
 
   // Global search
   document.getElementById('global-search-form').addEventListener('submit', (e) => {
     e.preventDefault();
     performSearch(document.getElementById('global-search-input').value);
-  });
-
-  document.querySelectorAll('.quick-chip').forEach((chip) => {
-    chip.addEventListener('click', () => performSearch(chip.dataset.q));
   });
 
   document.querySelectorAll('.mode-btn').forEach((btn) => {
@@ -911,6 +915,21 @@ function setupEvents() {
   });
 
   // Discover interactions
+  document.getElementById('new-releases-strip')?.addEventListener('click', (e) => {
+    const card = e.target.closest('[data-release-id]');
+    if (!card?.dataset.releaseId) return;
+    if (e.target.closest('.release-play-fab')) {
+      fetch(`/api/music/album?id=${encodeURIComponent(card.dataset.releaseId)}`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (d.tracks?.length) playTrackFromList(d.tracks, 0);
+        })
+        .catch(() => {});
+    } else {
+      openCollection('album', card.dataset.releaseId);
+    }
+  });
+
   document.getElementById('genre-tabs').addEventListener('click', (e) => {
     const pill = e.target.closest('[data-genre]');
     if (!pill) return;
@@ -931,22 +950,12 @@ function setupEvents() {
     if (chip?.dataset.artistId) openCollection('artist', chip.dataset.artistId);
   });
 
-  document.getElementById('btn-play-top1').addEventListener('click', () => {
-    const top = state.daily?.topGlobal || [];
-    if (top.length) playTrackFromList(top, 0);
+  document.getElementById('btn-play-all-hits')?.addEventListener('click', () => {
+    const tracks = getDiscoverTracks();
+    if (tracks.length) playTrackFromList(tracks, 0);
   });
 
-  document.getElementById('btn-shuffle-daily').addEventListener('click', () => {
-    const mix = [...(state.daily?.dailyMix || state.daily?.topGlobal || [])];
-    if (!mix.length) return;
-    for (let i = mix.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [mix[i], mix[j]] = [mix[j], mix[i]];
-    }
-    playTrackFromList(mix, 0);
-  });
-
-  document.getElementById('btn-sync-daily').addEventListener('click', () => loadDailyCharts(true));
+  document.getElementById('btn-sync-daily')?.addEventListener('click', () => loadDailyCharts(true));
   document.getElementById('btn-clear-recent').addEventListener('click', () => {
     state.recent = [];
     saveLibrary();
@@ -1029,12 +1038,17 @@ function setupEvents() {
     const order = ['off', 'all', 'one'];
     state.repeat = order[(order.indexOf(state.repeat) + 1) % order.length];
     repeatBtn.classList.toggle('active', state.repeat !== 'off');
-    repeatBtn.textContent = state.repeat === 'one' ? '🔂' : '🔁';
+    repeatBtn.innerHTML = `<i data-lucide="${state.repeat === 'one' ? 'repeat-1' : 'repeat'}" class="lu-icon"></i>`;
+    window.lucide?.createIcons();
     showToast(`Repeat: ${state.repeat}`);
   });
 
   const volumeSlider = document.getElementById('volume-slider');
   const muteBtn = document.getElementById('btn-mute');
+  const syncMuteIcon = () => {
+    muteBtn.innerHTML = `<i data-lucide="${audio.muted ? 'volume-x' : 'volume-2'}" class="lu-icon"></i>`;
+    window.lucide?.createIcons();
+  };
   audio.volume = Number(volumeSlider.value);
   volumeSlider.addEventListener('input', () => {
     audio.volume = Number(volumeSlider.value);
@@ -1044,7 +1058,7 @@ function setupEvents() {
       if (audio.muted) ytPlayer.mute();
       else ytPlayer.unMute();
     }
-    muteBtn.textContent = audio.muted ? '🔇' : '🔊';
+    syncMuteIcon();
   });
   muteBtn.addEventListener('click', () => {
     audio.muted = !audio.muted;
@@ -1052,7 +1066,7 @@ function setupEvents() {
       if (audio.muted) ytPlayer.mute();
       else ytPlayer.unMute();
     }
-    muteBtn.textContent = audio.muted ? '🔇' : '🔊';
+    syncMuteIcon();
   });
 
   document.getElementById('btn-like-current').addEventListener('click', () => toggleLike(currentTrack()));
@@ -1095,7 +1109,6 @@ function setupEvents() {
   });
 
   // Library & Playlists
-  document.getElementById('btn-new-playlist-side').addEventListener('click', () => promptNewPlaylist());
   document.getElementById('btn-create-playlist').addEventListener('click', () => promptNewPlaylist());
   document.querySelectorAll('.lib-tab').forEach((t) => {
     t.addEventListener('click', () => {
@@ -1119,17 +1132,6 @@ function setupEvents() {
       return;
     }
     handleTrackInteraction(e);
-  });
-
-  document.getElementById('sidebar-playlists').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-open-pl]');
-    if (!btn) return;
-    const pl = state.playlists[Number(btn.dataset.openPl)];
-    if (pl?.tracks.length) playTrackFromList(pl.tracks, 0);
-    else {
-      state.activeLibTab = 'playlists';
-      switchView('library');
-    }
   });
 
   // Playlist modal
@@ -1208,6 +1210,7 @@ function setupOnekoToggle() {
 }
 
 /* ---------- Boot ---------- */
+updateGreeting();
 loadLocalLibrary();
 setupEvents();
 setupOnekoToggle();

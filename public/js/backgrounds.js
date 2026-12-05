@@ -45,15 +45,15 @@ varying vec2 vUv;
 
 void main() {
   vec2 uv = vUv * 2.0 - 1.0;
-  float t = uTime * 0.35;
+  float t = uTime * 0.22;
   for (float i = 1.0; i < 4.0; i++) {
-    uv.x += 0.32 / i * sin(i * 2.4 * uv.y + t);
-    uv.y += 0.32 / i * cos(i * 2.4 * uv.x + t * 0.8);
+    uv.x += 0.28 / i * sin(i * 2.2 * uv.y + t);
+    uv.y += 0.28 / i * cos(i * 2.2 * uv.x + t * 0.7);
   }
-  float glow = 0.5 + 0.5 * sin(uv.x + uv.y);
-  vec3 base = vec3(0.035, 0.04, 0.065);
-  vec3 accent = mix(vec3(0.38, 0.22, 0.85), vec3(0.0, 0.72, 0.92), glow);
-  vec3 col = base + accent * (0.14 + 0.14 * glow);
+  float ridge = pow(max(0.0, sin(uv.x * 2.5 + uv.y * 1.8)), 4.0);
+  vec3 base = vec3(0.024, 0.027, 0.039);
+  vec3 ribbon = vec3(0.08, 0.14, 0.29);
+  vec3 col = base + ribbon * (0.28 + 0.72 * ridge);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -96,7 +96,7 @@ export function initBackgrounds() {
   const selectEl = document.getElementById('bg-preset-select');
   if (!canvas) return;
 
-  let preset = localStorage.getItem(BG_STORAGE_KEY) || 'aurora';
+  let preset = localStorage.getItem(BG_STORAGE_KEY) || 'silk';
   if (selectEl) selectEl.value = preset;
 
   let rafId = null;
