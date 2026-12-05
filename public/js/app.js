@@ -1,8 +1,8 @@
-import { MiniVisualizer } from './visualizer.js?v=20261205r3';
-import { initGames } from './games.js?v=20261205r3';
-import { initChat } from './chat.js?v=20261205r3';
-import { initBackgrounds } from './backgrounds.js?v=20261205r3';
-import { initProxy } from './proxy.js?v=20261205r3';
+import { MiniVisualizer } from './visualizer.js?v=20261205r4';
+import { initGames } from './games.js?v=20261205r4';
+import { initChat } from './chat.js?v=20261205r4';
+import { initBackgrounds } from './backgrounds.js?v=20261205r4';
+import { initProxy } from './proxy.js?v=20261205r4';
 
 const LIB_STORAGE_KEY = 'pulsewave_library_v1';
 const ONEKO_KEY = 'pulsewave_oneko_v1';
@@ -28,16 +28,22 @@ function loadExternalScript(src) {
   });
 }
 
-async function fetchDownloadBuffer(url) {
-  // First fetch chunk 0..2MB to stay safely under Vercel's 4.5MB serverless response cap
+async function fetchDownloadBuffer(baseUrl, params, onProgress) {
   const CHUNK_SIZE = 2 * 1024 * 1024;
-  const firstRes = await fetch(url, { headers: { Range: `bytes=0-${CHUNK_SIZE - 1}` } });
+  const firstRes = await fetch(`${baseUrl}/api/download?${params.toString()}`, {
+    headers: { Range: `bytes=0-${CHUNK_SIZE - 1}` }
+  });
   if (!firstRes.ok && firstRes.status !== 206) {
     const errData = await firstRes.json().catch(() => ({}));
     throw new Error(errData.error || `Download failed (${firstRes.status})`);
   }
 
   const audioFormat = (firstRes.headers.get('x-audio-format') || '').toLowerCase();
+  const resolvedVid = firstRes.headers.get('x-video-id');
+  if (resolvedVid && !params.get('videoId')) {
+    params.set('videoId', resolvedVid);
+  }
+
   const contentRange = firstRes.headers.get('content-range') || '';
   const match = /^bytes\s+\d+-(\d+)\/(\d+)$/i.exec(contentRange);
 
@@ -49,13 +55,17 @@ async function fetchDownloadBuffer(url) {
   const totalBytes = Number(match[2]);
   const parts = [new Uint8Array(await firstRes.arrayBuffer())];
   let offset = endByte + 1;
+  onProgress?.(Math.round((offset / totalBytes) * 100));
 
   while (offset < totalBytes) {
     const nextEnd = Math.min(offset + CHUNK_SIZE - 1, totalBytes - 1);
-    const r = await fetch(url, { headers: { Range: `bytes=${offset}-${nextEnd}` } });
+    const r = await fetch(`${baseUrl}/api/download?${params.toString()}`, {
+      headers: { Range: `bytes=${offset}-${nextEnd}` }
+    });
     if (!r.ok && r.status !== 206) throw new Error(`Chunk failed (${r.status})`);
     parts.push(new Uint8Array(await r.arrayBuffer()));
     offset = nextEnd + 1;
+    onProgress?.(Math.round((offset / totalBytes) * 100));
   }
 
   const combined = new Uint8Array(parts.reduce((sum, p) => sum + p.byteLength, 0));
@@ -133,9 +143,11 @@ async function downloadTrack(track) {
   if (track.album) params.set('album', track.album);
   if (track.artwork) params.set('artwork', track.artwork);
 
-  const url = `${getDownloadBaseUrl()}/api/download?${params.toString()}`;
+  const baseUrl = getDownloadBaseUrl();
   try {
-    const { buffer, audioFormat } = await fetchDownloadBuffer(url);
+    const { buffer, audioFormat } = await fetchDownloadBuffer(baseUrl, params, (pct) => {
+      showToast(`Downloading "${label}"... ${pct}%`);
+    });
     let blob;
     if (audioFormat === 'mp3') {
       blob = new Blob([buffer], { type: 'audio/mpeg' });
