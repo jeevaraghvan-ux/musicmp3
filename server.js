@@ -132,9 +132,10 @@ async function serveStatic(res, pathname) {
     if (!stat.isFile()) throw new Error('Not a file');
     const ext = path.extname(fullPath).toLowerCase();
     const content = await fs.readFile(fullPath);
+    const noCache = ext === '.html' || ext === '.js' || ext === '.css';
     const headers = {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600'
+      'Cache-Control': noCache ? 'no-cache, no-store, must-revalidate' : 'public, max-age=3600'
     };
     if (pathname.endsWith('sw-scramjet.js') || pathname.includes('/vendor/stomp/') || pathname.includes('/vendor/controller/')) {
       headers['Service-Worker-Allowed'] = '/';
