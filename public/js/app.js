@@ -13,10 +13,117 @@ function getDownloadBaseUrl() {
   return custom || '';
 }
 
+function loadExternalScript(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`script[data-ext-src="${src}"]`)) {
+      resolve();
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = src;
+    s.dataset.extSrc = src;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(`Failed to load ${src}`));
+    document.head.appendChild(s);
+  });
+}
+
+async function fetchDownloadBuffer(url) {
+  // First fetch chunk 0..2MB to stay safely under Vercel's 4.5MB serverless response cap
+  const CHUNK_SIZE = 2 * 1024 * 1024;
+  const firstRes = await fetch(url, { headers: { Range: `bytes=0-${CHUNK_SIZE - 1}` } });
+  if (!firstRes.ok && firstRes.status !== 206) {
+    const errData = await firstRes.json().catch(() => ({}));
+    throw new Error(errData.error || `Download failed (${firstRes.status})`);
+  }
+
+  const audioFormat = (firstRes.headers.get('x-audio-format') || '').toLowerCase();
+  const contentRange = firstRes.headers.get('content-range') || '';
+  const match = /^bytes\s+\d+-(\d+)\/(\d+)$/i.exec(contentRange);
+
+  if (firstRes.status === 200 || !match) {
+    return { buffer: await firstRes.arrayBuffer(), audioFormat };
+  }
+
+  const endByte = Number(match[1]);
+  const totalBytes = Number(match[2]);
+  const parts = [new Uint8Array(await firstRes.arrayBuffer())];
+  let offset = endByte + 1;
+
+  while (offset < totalBytes) {
+    const nextEnd = Math.min(offset + CHUNK_SIZE - 1, totalBytes - 1);
+    const r = await fetch(url, { headers: { Range: `bytes=${offset}-${nextEnd}` } });
+    if (!r.ok && r.status !== 206) throw new Error(`Chunk failed (${r.status})`);
+    parts.push(new Uint8Array(await r.arrayBuffer()));
+    offset = nextEnd + 1;
+  }
+
+  const combined = new Uint8Array(parts.reduce((sum, p) => sum + p.byteLength, 0));
+  let pos = 0;
+  for (const p of parts) {
+    combined.set(p, pos);
+    pos += p.byteLength;
+  }
+  return { buffer: combined.buffer, audioFormat };
+}
+
+function floatToInt16(floatArr) {
+  const out = new Int16Array(floatArr.length);
+  for (let i = 0; i < floatArr.length; i++) {
+    const s = Math.max(-1, Math.min(1, floatArr[i]));
+    out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  return out;
+}
+
+async function encodeBufferToTaggedMp3(arrayBuffer, track) {
+  await loadExternalScript('https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js');
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AudioCtx();
+  const audioBuf = await ctx.decodeAudioData(arrayBuffer.slice(0));
+  await ctx.close().catch(() => {});
+
+  const channels = Math.min(2, audioBuf.numberOfChannels);
+  const sampleRate = audioBuf.sampleRate;
+  const encoder = new window.lamejs.Mp3Encoder(channels, sampleRate, 192);
+  const left = floatToInt16(audioBuf.getChannelData(0));
+  const right = channels > 1 ? floatToInt16(audioBuf.getChannelData(1)) : left;
+
+  const mp3Chunks = [];
+  const blockSize = 1152 * 40;
+  for (let i = 0; i < left.length; i += blockSize) {
+    const lSlice = left.subarray(i, i + blockSize);
+    const rSlice = right.subarray(i, i + blockSize);
+    const encoded = channels > 1 ? encoder.encodeBuffer(lSlice, rSlice) : encoder.encodeBuffer(lSlice);
+    if (encoded.length > 0) mp3Chunks.push(new Uint8Array(encoded));
+    // Yield briefly so UI never lags during encoding
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  const endChunk = encoder.flush();
+  if (endChunk.length > 0) mp3Chunks.push(new Uint8Array(endChunk));
+
+  let rawBlob = new Blob(mp3Chunks, { type: 'audio/mpeg' });
+  try {
+    await loadExternalScript('https://cdn.jsdelivr.net/npm/browser-id3-writer@4.4.0/dist/browser-id3-writer.min.js');
+    if (window.ID3Writer) {
+      const mp3Bytes = await rawBlob.arrayBuffer();
+      const writer = new window.ID3Writer(mp3Bytes);
+      if (track.title) writer.setFrame('TIT2', track.title);
+      if (track.artist) writer.setFrame('TPE1', [track.artist]);
+      if (track.album) writer.setFrame('TALB', track.album);
+      writer.addTag();
+      rawBlob = writer.getBlob();
+    }
+  } catch {
+    // Keep untagged MP3 if ID3 tagger fails to load
+  }
+  return rawBlob;
+}
+
 async function downloadTrack(track) {
   if (!track) return;
   const label = `${track.artist ? `${track.artist} - ` : ''}${track.title}`;
-  showToast(`Preparing MP3: "${label}"...`);
+  showToast(`Downloading "${label}"...`);
 
   const params = new URLSearchParams();
   if (track.videoId) params.set('videoId', track.videoId);
@@ -28,12 +135,15 @@ async function downloadTrack(track) {
 
   const url = `${getDownloadBaseUrl()}/api/download?${params.toString()}`;
   try {
-    const res = await fetch(url);
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || `Download failed (${res.status})`);
+    const { buffer, audioFormat } = await fetchDownloadBuffer(url);
+    let blob;
+    if (audioFormat === 'mp3') {
+      blob = new Blob([buffer], { type: 'audio/mpeg' });
+    } else {
+      showToast(`Converting "${label}" to MP3...`);
+      blob = await encodeBufferToTaggedMp3(buffer, track);
     }
-    const blob = await res.blob();
+
     const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = blobUrl;
@@ -42,7 +152,7 @@ async function downloadTrack(track) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
-    showToast(`Downloaded "${label}.mp3"`);
+    showToast(`Saved "${label}.mp3"`);
   } catch (err) {
     showToast(err.message);
   }
