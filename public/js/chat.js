@@ -65,6 +65,7 @@ export function initChat({ onPlaySongQuery, showToast }) {
 
   let history = loadHistory();
   let config = loadConfig();
+  let hasServerGeminiKey = false;
   let hasServerNavyKey = false;
   let busy = false;
   let emojiList = null;
@@ -80,7 +81,7 @@ export function initChat({ onPlaySongQuery, showToast }) {
       {
         role: 'assistant',
         content:
-          "Hey! I'm **PulseAI** powered by **api.navy** (with automatic fallback). Ask me anything — coding, science, math, homework, trivia, or song recommendations! ✨🎵"
+          "Hey! I'm **PulseAI** powered by **Google Gemini** (all models below Gemini 4). Ask me anything — coding, science, math, homework, trivia, or song recommendations! ✨🎵"
       }
     ];
   }
@@ -96,14 +97,26 @@ export function initChat({ onPlaySongQuery, showToast }) {
   function loadConfig() {
     try {
       const parsed = JSON.parse(localStorage.getItem(AI_CONFIG_KEY) || '{}') || {};
-      return { provider: 'navy', model: 'deepseek-v4.1-flash', ...parsed };
+      // Upgrade older unconfigured Navy defaults to Google Gemini
+      if (parsed.provider === 'navy' && !String(parsed.apiKey || '').trim()) {
+        return { provider: 'gemini', model: 'gemini-3.5-flash-lite' };
+      }
+      return { provider: 'gemini', model: 'gemini-3.5-flash-lite', ...parsed };
     } catch {
-      return { provider: 'navy', model: 'deepseek-v4.1-flash' };
+      return { provider: 'gemini', model: 'gemini-3.5-flash-lite' };
     }
   }
 
   function updateProviderBadge() {
-    const p = config.provider || 'navy';
+    const p = config.provider || 'gemini';
+    if (p === 'gemini') {
+      const hasKey = Boolean(config.apiKey || hasServerGeminiKey);
+      const m = config.model || 'gemini-3.5-flash-lite';
+      providerLabelEl.textContent = hasKey
+        ? `Google Gemini • ${m}`
+        : `Google Gemini (set GEMINI_API_KEY or paste key in Settings)`;
+      return;
+    }
     if (p === 'navy') {
       const hasKey = Boolean(config.apiKey || hasServerNavyKey);
       const m = config.model || 'deepseek-v4.1-flash';
@@ -121,22 +134,36 @@ export function initChat({ onPlaySongQuery, showToast }) {
     providerLabelEl.textContent = map[p] || map.free;
   }
 
-  async function loadNavyModels() {
+  async function loadModelsForProvider(targetProvider = config.provider || 'gemini') {
+    const p = targetProvider === 'navy' ? 'navy' : 'gemini';
+    if (quickModelSelect) {
+      quickModelSelect.style.display = config.provider === 'gemini' || config.provider === 'navy' || !config.provider ? '' : 'none';
+    }
     try {
-      const res = await fetch('/api/ai/models');
+      const headers = config.apiKey && config.provider === p ? { 'x-ai-key': config.apiKey } : {};
+      const res = await fetch(`/api/ai/models?provider=${encodeURIComponent(p)}`, { headers });
       const data = await res.json();
-      hasServerNavyKey = Boolean(data.hasEnvKey);
+      hasServerGeminiKey = Boolean(data.hasGeminiKey);
+      hasServerNavyKey = Boolean(data.hasNavyKey);
       const models = Array.isArray(data.models) ? data.models : [];
       if (quickModelSelect && models.length) {
-        const sorted = [...models].sort((a, b) => Number(a.premium) - Number(b.premium));
-        quickModelSelect.innerHTML = sorted
-          .map(
-            (m) =>
-              `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}${m.premium ? ' ★' : ''}</option>`
-          )
+        const list = p === 'navy' ? [...models].sort((a, b) => Number(a.premium) - Number(b.premium)) : models;
+        quickModelSelect.innerHTML = list
+          .map((m) => {
+            const label =
+              p === 'gemini' && m.displayName && m.displayName !== m.id
+                ? `${m.displayName} (${m.id})`
+                : `${m.id}${m.premium ? ' ★' : ''}`;
+            return `<option value="${escapeHtml(m.id)}">${escapeHtml(label)}</option>`;
+          })
           .join('');
-        if (config.model && sorted.some((m) => m.id === config.model)) {
+        if (config.model && list.some((m) => m.id === config.model)) {
           quickModelSelect.value = config.model;
+        } else if (list[0]?.id) {
+          quickModelSelect.value = list[0].id;
+          if ((config.provider || 'gemini') === p) {
+            config.model = list[0].id;
+          }
         }
       }
       updateProviderBadge();
@@ -311,7 +338,9 @@ export function initChat({ onPlaySongQuery, showToast }) {
 
   quickModelSelect?.addEventListener('change', () => {
     config.model = quickModelSelect.value;
-    config.provider = 'navy';
+    if (config.provider !== 'gemini' && config.provider !== 'navy') {
+      config.provider = 'gemini';
+    }
     localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(config));
     updateProviderBadge();
   });
@@ -347,9 +376,9 @@ export function initChat({ onPlaySongQuery, showToast }) {
   }
 
   settingsBtn.addEventListener('click', () => {
-    providerSelect.value = config.provider || 'navy';
+    providerSelect.value = config.provider || 'gemini';
     apiKeyInput.value = config.apiKey || '';
-    modelInput.value = config.model || 'deepseek-v4.1-flash';
+    modelInput.value = config.model || 'gemini-3.5-flash-lite';
     toggleKeyField();
     settingsModal.classList.add('open');
   });
@@ -361,21 +390,24 @@ export function initChat({ onPlaySongQuery, showToast }) {
   });
 
   saveSettingsBtn.addEventListener('click', () => {
+    const nextProvider = providerSelect.value;
+    const defaultModel = nextProvider === 'gemini' ? 'gemini-3.5-flash-lite' : nextProvider === 'navy' ? 'deepseek-v4.1-flash' : '';
+    let nextModel = modelInput.value.trim() || defaultModel;
+    if (nextProvider === 'gemini' && !nextModel.startsWith('gemini-')) {
+      nextModel = 'gemini-3.5-flash-lite';
+    }
     config = {
-      provider: providerSelect.value,
+      provider: nextProvider,
       apiKey: apiKeyInput.value.trim(),
-      model: modelInput.value.trim() || 'deepseek-v4.1-flash'
+      model: nextModel
     };
     localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(config));
-    if (quickModelSelect && [...quickModelSelect.options].some((o) => o.value === config.model)) {
-      quickModelSelect.value = config.model;
-    }
-    updateProviderBadge();
+    loadModelsForProvider(nextProvider);
     settingsModal.classList.remove('open');
     showToast('AI Settings saved');
   });
 
   updateProviderBadge();
   renderMessages();
-  loadNavyModels();
+  loadModelsForProvider(config.provider || 'gemini');
 }

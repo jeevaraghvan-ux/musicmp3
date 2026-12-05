@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Lexend:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/styles.css?v=20261205r7" />
+  <link rel="stylesheet" href="/css/styles.css?v=20261205r8" />
 </head>
 <body>
   <!-- Subtle WebGL Silk / Aurora Background -->
@@ -274,11 +274,11 @@
               <div class="ai-avatar">✨</div>
               <div>
                 <h2>PulseAI Assistant</h2>
-                <div class="chat-subtitle" id="chat-provider-label">Powered by api.navy • Ready for any question</div>
+                <div class="chat-subtitle" id="chat-provider-label">Powered by Google Gemini • All models below Gemini 4</div>
               </div>
             </div>
             <div class="chat-header-actions">
-              <select id="chat-quick-model" class="chat-model-select" title="Select api.navy model"></select>
+              <select id="chat-quick-model" class="chat-model-select" title="Select AI model"></select>
               <button class="btn-secondary sm" id="btn-ai-settings">🔑 API Key / Settings</button>
               <button class="btn-secondary sm" id="btn-clear-chat">New Chat</button>
             </div>
@@ -412,6 +412,7 @@
         <label>
           <span>Provider</span>
           <select id="ai-provider-select">
+            <option value="gemini">Google Gemini (All models &lt; Gemini 4)</option>
             <option value="navy">NavyAI (api.navy — 112+ models)</option>
             <option value="free">Built-in Free AI Fallback</option>
             <option value="openai">OpenAI (API Key)</option>
@@ -420,12 +421,12 @@
           </select>
         </label>
         <label id="ai-key-wrap">
-          <span>API Key (or set NAVY_API_KEY in .env)</span>
-          <input type="password" id="ai-apikey-input" placeholder="Paste your api.navy key..." />
+          <span>API Key (or set GEMINI_API_KEY in .env / Vercel)</span>
+          <input type="password" id="ai-apikey-input" placeholder="Paste your Google Gemini or provider key..." />
         </label>
         <label>
           <span>Model</span>
-          <input type="text" id="ai-model-input" placeholder="e.g. deepseek-v4.1-flash, gemma-4-31b-it, gpt-6.2-sol" />
+          <input type="text" id="ai-model-input" placeholder="e.g. gemini-3.5-flash-lite, gemini-3.6-flash, gemini-3.5-flash" />
         </label>
         <div class="modal-footer-row" style="justify-content:flex-end;">
           <button class="btn-primary" id="btn-save-ai-settings">Save Settings</button>
@@ -440,6 +441,6 @@
 
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@twemoji/api@15.1.0/dist/twemoji.min.js"></script>
-  <script type="module" src="/js/app.js?v=20261205r7"></script>
+  <script type="module" src="/js/app.js?v=20261205r8"></script>
 </body>
 </html>

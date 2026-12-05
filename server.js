@@ -1,5 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -15,13 +16,38 @@ import {
   resolvePlayback
 } from './lib/music.js';
 import { getDailyCharts, refreshDailyCharts, startDailyScheduler } from './lib/dailyUpdater.js';
-import { generateChatReply, getNavyModels } from './lib/ai.js';
+import { generateChatReply, getAiModels, hasServerAiKey } from './lib/ai.js';
 import { queryGmshelfGames } from './lib/games.js';
 import { getDataDir } from './lib/storage.js';
 import { server as wisp } from '@mercuryworkshop/wisp-js/server';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+function loadLocalEnvFile() {
+  const envPath = path.join(__dirname, '.env');
+  if (!existsSync(envPath)) return;
+  try {
+    const raw = readFileSync(envPath, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      let val = trimmed.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (!(key in process.env)) {
+        process.env[key] = val;
+      }
+    }
+  } catch {
+    // Ignore malformed .env
+  }
+}
+loadLocalEnvFile();
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = getDataDir();
 const LIBRARY_FILE = path.join(DATA_DIR, 'user-library.json');
@@ -240,10 +266,16 @@ export async function handleRequest(req, res) {
     }
 
     if (pathname === '/api/ai/models' && req.method === 'GET') {
-      const models = await getNavyModels();
+      const provider = (searchParams.get('provider') || 'gemini').toLowerCase();
+      const customKey = String(req.headers['x-ai-key'] || '').trim();
+      const models = await getAiModels({ provider, apiKey: customKey });
+      const keyStatus = hasServerAiKey();
       return sendJson(res, 200, {
+        provider,
         models,
-        hasEnvKey: Boolean(process.env.NAVY_API_KEY || process.env.API_NAVY_KEY)
+        hasEnvKey: provider === 'navy' ? keyStatus.navy : keyStatus.gemini,
+        hasGeminiKey: keyStatus.gemini,
+        hasNavyKey: keyStatus.navy
       });
     }
 

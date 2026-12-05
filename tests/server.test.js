@@ -161,20 +161,32 @@ describe('PulseWave API & Static Routes', () => {
     assert.match(data.games[0].url, /^https:\/\/raw\.githack\.com\/gmshelf\//);
   });
 
-  it('GET /api/ai/models returns api.navy model list', async () => {
-    const res = await fetch(`${baseUrl}/api/ai/models`);
+  it('GET /api/ai/models returns Gemini models below Gemini 4 and supports Navy', async () => {
+    const res = await fetch(`${baseUrl}/api/ai/models?provider=gemini`);
     assert.equal(res.status, 200);
     const data = await res.json();
+    assert.equal(data.provider, 'gemini');
     assert.ok(Array.isArray(data.models));
     assert.ok(data.models.length > 0);
+    assert.ok(data.models.some((m) => m.id === 'gemini-3.5-flash-lite'));
+    assert.ok(!data.models.some((m) => /^gemini-(?:[4-9]|\d{2,})(?:\.|[-_]|$)/i.test(m.id)), 'Should exclude Gemini 4+ models');
+
+    const navyRes = await fetch(`${baseUrl}/api/ai/models?provider=navy`);
+    assert.equal(navyRes.status, 200);
+    const navyData = await navyRes.json();
+    assert.equal(navyData.provider, 'navy');
+    assert.ok(Array.isArray(navyData.models) && navyData.models.length > 0);
   });
 
-  it('POST /api/chat answers questions cleanly', async () => {
+  it('POST /api/chat answers questions cleanly (including leading assistant greeting)', async () => {
     const res = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        messages: [{ role: 'user', content: 'What is 12 * 12?' }]
+        messages: [
+          { role: 'assistant', content: 'Welcome to PulseAI!' },
+          { role: 'user', content: 'What is 12 * 12?' }
+        ]
       })
     });
     assert.equal(res.status, 200);

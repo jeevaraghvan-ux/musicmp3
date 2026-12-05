@@ -1,8 +1,8 @@
-import { MiniVisualizer } from './visualizer.js?v=20261205r7';
-import { initGames } from './games.js?v=20261205r7';
-import { initChat } from './chat.js?v=20261205r7';
-import { initBackgrounds } from './backgrounds.js?v=20261205r7';
-import { initProxy } from './proxy.js?v=20261205r7';
+import { MiniVisualizer } from './visualizer.js?v=20261205r8';
+import { initGames } from './games.js?v=20261205r8';
+import { initChat } from './chat.js?v=20261205r8';
+import { initBackgrounds } from './backgrounds.js?v=20261205r8';
+import { initProxy } from './proxy.js?v=20261205r8';
 
 const LIB_STORAGE_KEY = 'pulsewave_library_v1';
 const ONEKO_KEY = 'pulsewave_oneko_v1';
