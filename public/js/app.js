@@ -1,8 +1,11 @@
 import { MiniVisualizer } from './visualizer.js';
 import { initGames } from './games.js';
 import { initChat } from './chat.js';
+import { initBackgrounds } from './backgrounds.js';
+import { initProxy } from './proxy.js';
 
 const LIB_STORAGE_KEY = 'pulsewave_library_v1';
+const ONEKO_KEY = 'pulsewave_oneko_v1';
 
 const state = {
   view: 'discover',
@@ -10,6 +13,10 @@ const state = {
   activeGenre: 'topGlobal',
   searchMode: 'smart',
   searchResults: [],
+  searchAlbums: [],
+  searchArtists: [],
+  collectionData: null,
+  syncedLines: [],
   queue: [],
   queueIndex: -1,
   shuffle: false,
@@ -99,6 +106,7 @@ function startYtProgressTick() {
     document.getElementById('time-current').textContent = formatTime(cur);
     document.getElementById('time-total').textContent = formatTime(dur);
     document.getElementById('seek-slider').value = dur > 0 ? String((cur / dur) * 100) : '0';
+    updateActiveLyricLine(cur);
   }, 500);
 }
 
@@ -522,6 +530,29 @@ function renderTrackRows(container, tracks, listKey) {
 }
 
 /* ---------- Search ---------- */
+async function openCollection(type, id) {
+  const tabBtn = document.getElementById('drawer-tab-collection');
+  tabBtn.style.display = 'inline-block';
+  state.drawerTab = 'collection';
+  state.collectionData = { loading: true };
+  document.getElementById('side-drawer').classList.add('open');
+  renderDrawerBody();
+  try {
+    const res = await fetch(`/api/music/${type}?id=${encodeURIComponent(id)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to load');
+    state.collectionData = {
+      title: data.album?.title || data.artist?.name || 'Collection',
+      subtitle: data.album ? `${data.album.artist} • ${data.album.year || ''}` : data.artist?.genre || '',
+      artwork: data.album?.artwork || data.artist?.artwork || '',
+      tracks: data.tracks || []
+    };
+  } catch (err) {
+    state.collectionData = { error: err.message };
+  }
+  renderDrawerBody();
+}
+
 async function performSearch(query, autoPlayFirst = false) {
   const q = (query || '').trim();
   if (!q) return;
@@ -529,9 +560,17 @@ async function performSearch(query, autoPlayFirst = false) {
   document.getElementById('global-search-input').value = q;
   const statusEl = document.getElementById('search-status');
   const resultsEl = document.getElementById('search-results');
+  const artistsSec = document.getElementById('search-artists-section');
+  const artistsList = document.getElementById('search-artists-list');
+  const albumsSec = document.getElementById('search-albums-section');
+  const albumsList = document.getElementById('search-albums-list');
+  const tracksHeader = document.getElementById('search-tracks-header');
 
   statusEl.textContent = `Searching "${q}" across global catalogs...`;
   resultsEl.innerHTML = '';
+  artistsSec.style.display = 'none';
+  albumsSec.style.display = 'none';
+  tracksHeader.style.display = 'none';
 
   try {
     const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(state.searchMode)}`);
@@ -539,12 +578,40 @@ async function performSearch(query, autoPlayFirst = false) {
     if (!res.ok) throw new Error(data.error || 'Search failed');
 
     state.searchResults = data.results || [];
+    state.searchAlbums = data.albums || [];
+    state.searchArtists = data.artists || [];
+
+    if (state.searchArtists.length) {
+      artistsSec.style.display = 'block';
+      artistsList.innerHTML = state.searchArtists
+        .map(
+          (a) =>
+            `<button type="button" class="artist-chip" data-artist-id="${escapeHtml(a.id)}">🎤 ${escapeHtml(a.name)}</button>`
+        )
+        .join('');
+    }
+
+    if (state.searchAlbums.length) {
+      albumsSec.style.display = 'block';
+      albumsList.innerHTML = state.searchAlbums
+        .map(
+          (al) => `
+        <div class="album-card" data-album-id="${escapeHtml(al.id)}">
+          <img src="${escapeHtml(al.artwork)}" alt="${escapeHtml(al.title)}" loading="lazy" />
+          <div class="card-title" title="${escapeHtml(al.title)}">${escapeHtml(al.title)}</div>
+          <div class="card-artist" title="${escapeHtml(al.artist)}">${escapeHtml(al.artist)}${al.year ? ` • ${al.year}` : ''}</div>
+        </div>`
+        )
+        .join('');
+    }
+
     if (!state.searchResults.length) {
       statusEl.textContent = `No tracks found for "${q}". Try switching to Deep Audio mode!`;
       return;
     }
 
-    statusEl.textContent = `Found ${state.searchResults.length} tracks for "${q}" — click any song to play full audio`;
+    tracksHeader.style.display = 'flex';
+    statusEl.textContent = `Found ${state.searchResults.length} tracks for "${q}" — click any song, album, or artist`;
     renderTrackRows(resultsEl, state.searchResults, 'search');
 
     if (autoPlayFirst && state.searchResults.length) {
@@ -647,10 +714,71 @@ function renderLibraryView() {
   }
 }
 
-/* ---------- Queue & Lyrics Drawer ---------- */
+/* ---------- Queue & LRCLIB Synced Lyrics & Collection Drawer ---------- */
+function parseSyncedLrc(lrc) {
+  if (!lrc) return [];
+  const lines = [];
+  for (const row of lrc.split(/\r?\n/)) {
+    const m = /^\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\]\s*(.*)$/.exec(row.trim());
+    if (!m) continue;
+    const min = Number(m[1]);
+    const sec = Number(m[2]);
+    const ms = m[3] ? Number(m[3].padEnd(3, '0')) / 1000 : 0;
+    const text = m[4].trim();
+    if (text) lines.push({ time: min * 60 + sec + ms, text });
+  }
+  return lines;
+}
+
+function updateActiveLyricLine(currentSec) {
+  if (state.drawerTab !== 'lyrics' || !state.syncedLines.length) return;
+  const container = document.getElementById('synced-lyrics-list');
+  if (!container) return;
+  let activeIdx = -1;
+  for (let i = 0; i < state.syncedLines.length; i++) {
+    if (state.syncedLines[i].time <= currentSec + 0.25) activeIdx = i;
+    else break;
+  }
+  const els = container.querySelectorAll('.lyric-line');
+  els.forEach((el, idx) => {
+    const isAct = idx === activeIdx;
+    if (isAct && !el.classList.contains('active')) {
+      el.classList.add('active');
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } else if (!isAct) {
+      el.classList.remove('active');
+    }
+  });
+}
+
 async function renderDrawerBody() {
   const body = document.getElementById('drawer-body');
   document.querySelectorAll('.drawer-tab').forEach((t) => t.classList.toggle('active', t.dataset.dtab === state.drawerTab));
+
+  if (state.drawerTab === 'collection') {
+    const c = state.collectionData;
+    if (!c || c.loading) {
+      body.innerHTML = '<div class="muted">Loading album / artist tracks...</div>';
+      return;
+    }
+    if (c.error) {
+      body.innerHTML = `<div class="muted">${escapeHtml(c.error)}</div>`;
+      return;
+    }
+    body.innerHTML = `
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;">
+        ${c.artwork ? `<img src="${escapeHtml(c.artwork)}" alt="" style="width:64px;height:64px;border-radius:10px;object-fit:cover;" />` : ''}
+        <div style="min-width:0;">
+          <h3 style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.title)}</h3>
+          <div class="muted" style="font-size:0.82rem;">${escapeHtml(c.subtitle)}</div>
+          <button class="btn-primary sm" id="btn-play-collection" style="margin-top:6px;">▶ Play All</button>
+        </div>
+      </div>
+      <div class="track-row-list" id="collection-track-list"></div>
+    `;
+    renderTrackRows(document.getElementById('collection-track-list'), c.tracks || [], 'collection');
+    return;
+  }
 
   if (state.drawerTab === 'queue') {
     if (!state.queue.length) {
@@ -675,19 +803,28 @@ async function renderDrawerBody() {
   }
 
   const track = currentTrack();
+  state.syncedLines = [];
   if (!track) {
-    body.innerHTML = '<div class="muted">Play a song to view its lyrics!</div>';
+    body.innerHTML = '<div class="muted">Play a song to view LRCLIB synced lyrics!</div>';
     return;
   }
-  body.innerHTML = `<div class="muted">Loading lyrics for ${escapeHtml(track.title)}...</div>`;
+  body.innerHTML = `<div class="muted">Loading LRCLIB lyrics for ${escapeHtml(track.title)}...</div>`;
   try {
     const res = await fetch(
       `/api/lyrics?artist=${encodeURIComponent(track.artist)}&title=${encodeURIComponent(track.title)}`
     );
     const data = await res.json();
-    const raw = data.plainLyrics || (data.syncedLyrics || '').replace(/\[\d+:\d+\.\d+\]/g, '');
+    const synced = parseSyncedLrc(data.syncedLyrics);
+    if (synced.length) {
+      state.syncedLines = synced;
+      body.innerHTML = `<h3 style="margin-bottom:10px;">${escapeHtml(track.title)} <span class="live-tag" style="margin-left:6px;">LRCLIB SYNCED</span></h3><div id="synced-lyrics-list">${synced
+        .map((l, idx) => `<div class="lyric-line" data-l-idx="${idx}">${escapeHtml(l.text)}</div>`)
+        .join('')}</div>`;
+      return;
+    }
+    const raw = data.plainLyrics || '';
     if (!raw.trim()) {
-      body.innerHTML = '<div class="muted">No lyrics found for this track.</div>';
+      body.innerHTML = '<div class="muted">No lyrics found on LRCLIB for this track.</div>';
     } else {
       body.innerHTML = `<h3 style="margin-bottom:10px;">${escapeHtml(track.title)}</h3><div class="lyrics-text">${escapeHtml(raw)}</div>`;
     }
@@ -707,6 +844,7 @@ function getListByKey(key) {
   if (key === 'search') return state.searchResults;
   if (key === 'liked') return state.liked;
   if (key === 'recent') return state.recent;
+  if (key === 'collection') return state.collectionData?.tracks || [];
   return getDiscoverTracks();
 }
 
@@ -780,6 +918,14 @@ function setupEvents() {
   document.getElementById('discover-grid').addEventListener('click', (e) => handleTrackInteraction(e, getDiscoverTracks()));
   document.getElementById('recent-list').addEventListener('click', (e) => handleTrackInteraction(e));
   document.getElementById('search-results').addEventListener('click', (e) => handleTrackInteraction(e));
+  document.getElementById('search-albums-list').addEventListener('click', (e) => {
+    const card = e.target.closest('[data-album-id]');
+    if (card?.dataset.albumId) openCollection('album', card.dataset.albumId);
+  });
+  document.getElementById('search-artists-list').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-artist-id]');
+    if (chip?.dataset.artistId) openCollection('artist', chip.dataset.artistId);
+  });
 
   document.getElementById('btn-play-top1').addEventListener('click', () => {
     const top = state.daily?.topGlobal || [];
@@ -845,6 +991,7 @@ function setupEvents() {
     timeCur.textContent = formatTime(cur);
     timeTot.textContent = formatTime(dur);
     seekSlider.value = dur > 0 ? String((cur / dur) * 100) : '0';
+    updateActiveLyricLine(cur);
   });
 
   seekSlider.addEventListener('input', () => {
@@ -919,6 +1066,14 @@ function setupEvents() {
     });
   });
   document.getElementById('drawer-body').addEventListener('click', (e) => {
+    if (e.target.id === 'btn-play-collection' && state.collectionData?.tracks?.length) {
+      playTrackFromList(state.collectionData.tracks, 0);
+      return;
+    }
+    if (e.target.closest('#collection-track-list')) {
+      handleTrackInteraction(e, state.collectionData?.tracks || []);
+      return;
+    }
     const rmBtn = e.target.closest('[data-remove-q]');
     if (rmBtn) {
       e.stopPropagation();
@@ -1015,18 +1170,58 @@ function setupEvents() {
   });
 }
 
+/* ---------- oneko.js Cat Cursor Pet ---------- */
+function setupOnekoToggle() {
+  const btn = document.getElementById('btn-toggle-oneko');
+  if (!btn) return;
+  let enabled = localStorage.getItem(ONEKO_KEY) === '1';
+
+  const applyOneko = () => {
+    btn.classList.toggle('accent', enabled);
+    const existing = document.getElementById('oneko');
+    if (enabled) {
+      if (existing) {
+        existing.style.display = 'block';
+      } else if (!document.getElementById('oneko-script')) {
+        const s = document.createElement('script');
+        s.id = 'oneko-script';
+        s.src = '/vendor/oneko/oneko.js';
+        document.body.appendChild(s);
+      }
+    } else if (existing) {
+      existing.style.display = 'none';
+    }
+  };
+
+  btn.addEventListener('click', () => {
+    enabled = !enabled;
+    localStorage.setItem(ONEKO_KEY, enabled ? '1' : '0');
+    applyOneko();
+    showToast(enabled ? 'oneko.js cat pet enabled!' : 'Cat pet hidden');
+  });
+
+  if (enabled) applyOneko();
+}
+
 /* ---------- Boot ---------- */
 loadLocalLibrary();
 setupEvents();
+setupOnekoToggle();
 updateLikedCount();
 renderSidebarPlaylists();
 renderRecent();
 loadDailyCharts(false);
 
+initBackgrounds();
 initGames({ showToast });
+initProxy({ showToast });
 initChat({
   showToast,
   onPlaySongQuery: (songQuery) => performSearch(songQuery, true)
 });
+
+if (window.lucide?.createIcons) {
+  window.lucide.createIcons();
+}
 
 syncLibraryFromServer();

@@ -2,11 +2,21 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { searchMusic, proxyAudioStream, fetchLyrics, resolvePlayback } from './lib/music.js';
+import {
+  searchMusic,
+  searchAlbums,
+  searchArtists,
+  getAlbumTracks,
+  getArtistTopTracks,
+  proxyAudioStream,
+  fetchLyrics,
+  resolvePlayback
+} from './lib/music.js';
 import { getDailyCharts, refreshDailyCharts, startDailyScheduler } from './lib/dailyUpdater.js';
 import { generateChatReply, getNavyModels } from './lib/ai.js';
 import { queryGmshelfGames } from './lib/games.js';
 import { getDataDir } from './lib/storage.js';
+import { server as wisp } from '@mercuryworkshop/wisp-js/server';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,10 +28,15 @@ const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.dat': 'application/octet-stream',
+  '.gz': 'application/gzip',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2'
 };
@@ -115,10 +130,14 @@ async function serveStatic(res, pathname) {
     if (!stat.isFile()) throw new Error('Not a file');
     const ext = path.extname(fullPath).toLowerCase();
     const content = await fs.readFile(fullPath);
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600'
-    });
+    };
+    if (pathname.endsWith('sw-scramjet.js') || pathname.includes('/vendor/stomp/') || pathname.includes('/vendor/controller/')) {
+      headers['Service-Worker-Allowed'] = '/';
+    }
+    res.writeHead(200, headers);
     res.end(content);
   } catch {
     // SPA fallback for top-level routes
@@ -135,6 +154,11 @@ async function serveStatic(res, pathname) {
 
 export async function handleRequest(req, res) {
   const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const routeOverride = urlObj.searchParams.get('__route');
+  if (routeOverride) {
+    urlObj.searchParams.delete('__route');
+    urlObj.pathname = routeOverride.startsWith('/') ? routeOverride : `/${routeOverride}`;
+  }
   const { pathname, searchParams } = urlObj;
 
   try {
@@ -156,10 +180,28 @@ export async function handleRequest(req, res) {
       const q = searchParams.get('q') || '';
       const mode = searchParams.get('mode') || 'smart';
       if (!q.trim()) {
-        return sendJson(res, 200, { query: q, results: [] });
+        return sendJson(res, 200, { query: q, results: [], albums: [], artists: [] });
       }
-      const results = await searchMusic(q, mode);
-      return sendJson(res, 200, { query: q, mode, results });
+      const [results, albums, artists] = await Promise.all([
+        searchMusic(q, mode),
+        mode === 'smart' ? searchAlbums(q, 8) : Promise.resolve([]),
+        mode === 'smart' ? searchArtists(q, 6) : Promise.resolve([])
+      ]);
+      return sendJson(res, 200, { query: q, mode, results, albums, artists });
+    }
+
+    if (pathname === '/api/music/album' && req.method === 'GET') {
+      const id = searchParams.get('id') || '';
+      if (!id) return sendJson(res, 400, { error: 'Missing album id' });
+      const data = await getAlbumTracks(id);
+      return sendJson(res, 200, data);
+    }
+
+    if (pathname === '/api/music/artist' && req.method === 'GET') {
+      const id = searchParams.get('id') || '';
+      if (!id) return sendJson(res, 400, { error: 'Missing artist id' });
+      const data = await getArtistTopTracks(id);
+      return sendJson(res, 200, data);
     }
 
     if (pathname === '/api/resolve' && req.method === 'GET') {
@@ -231,7 +273,17 @@ export async function handleRequest(req, res) {
 }
 
 export function createAppServer() {
-  return http.createServer(handleRequest);
+  const srv = http.createServer(handleRequest);
+  wisp.options.allow_private_ips = true;
+  wisp.options.allow_loopback_ips = true;
+  srv.on('upgrade', (req, socket, head) => {
+    if (req.url && req.url.startsWith('/wisp/')) {
+      wisp.routeRequest(req, socket, head);
+    } else {
+      socket.destroy();
+    }
+  });
+  return srv;
 }
 
 export default handleRequest;

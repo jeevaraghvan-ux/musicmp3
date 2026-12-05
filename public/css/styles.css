@@ -26,9 +26,32 @@ html, body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+}
+
+h1, h2, h3, .brand-name {
+  font-family: 'Lexend', 'Inter', sans-serif;
+}
+
+code, pre, .mono-tag, .time-label {
+  font-family: 'JetBrains Mono', Consolas, Monaco, monospace;
+}
+
+#webgl-bg-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.lu-icon {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
 }
 
 button, input, textarea, select {
@@ -65,20 +88,19 @@ a {
 
 /* App Shell */
 .app-shell {
+  position: relative;
+  z-index: 1;
   display: flex;
   height: calc(100vh - var(--player-h));
   width: 100%;
-  background:
-    radial-gradient(600px 300px at 15% -5%, rgba(124, 92, 255, 0.14), transparent 70%),
-    radial-gradient(540px 280px at 88% 0%, rgba(0, 212, 255, 0.1), transparent 70%),
-    var(--bg);
+  background: rgba(9, 10, 15, 0.42);
 }
 
 /* Sidebar */
 .sidebar {
   width: var(--sidebar-w);
   flex-shrink: 0;
-  background: #0d0f16;
+  background: rgba(13, 15, 22, 0.88);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -976,6 +998,289 @@ a {
   background: #000;
 }
 
+.bg-select {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  padding: 6px 11px;
+  font-size: 0.79rem;
+  outline: none;
+}
+
+.brand-credits-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+.brand-credits-row a {
+  color: var(--text-muted);
+  display: inline-flex;
+}
+.brand-credits-row a:hover {
+  color: #fff;
+}
+
+.nav-pill.proxy {
+  background: rgba(36, 229, 139, 0.16);
+  color: #70f7b8;
+}
+
+/* Search Albums & Artists */
+.artist-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.artist-chip {
+  padding: 7px 14px;
+  border-radius: 99px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.artist-chip:hover {
+  border-color: var(--accent-2);
+  background: var(--bg-hover);
+}
+
+.album-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 12px;
+}
+
+.album-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.album-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-2);
+}
+.album-card img {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 9px;
+  object-fit: cover;
+}
+
+/* Proxy Browser */
+.proxy-toolbar-card {
+  background: rgba(17, 19, 27, 0.9);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.proxy-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.proxy-top-row h2 {
+  margin-top: 4px;
+  font-size: 1.2rem;
+}
+
+.proxy-status-badge {
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 99px;
+}
+.proxy-status-badge.ok {
+  background: rgba(36, 229, 139, 0.14);
+  color: #70f7b8;
+  border: 1px solid rgba(36, 229, 139, 0.35);
+}
+.proxy-status-badge.warn {
+  background: rgba(255, 77, 141, 0.15);
+  color: #ff94bb;
+  border: 1px solid rgba(255, 77, 141, 0.35);
+}
+
+.proxy-url-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.proxy-nav-btns {
+  display: flex;
+  gap: 4px;
+}
+.proxy-url-form input {
+  flex: 1;
+  min-width: 220px;
+  background: var(--bg);
+  border: 1px solid var(--border-bright);
+  border-radius: 99px;
+  padding: 8px 14px;
+  font-size: 0.88rem;
+  outline: none;
+}
+.proxy-url-form input:focus {
+  border-color: var(--accent-2);
+}
+
+.proxy-config-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.proxy-config-row label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.proxy-config-row select,
+.proxy-config-row input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 9px;
+  color: var(--text);
+  outline: none;
+}
+.wisp-label {
+  flex: 1;
+  min-width: 220px;
+}
+.wisp-label input {
+  flex: 1;
+}
+
+.proxy-bookmarks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.proxy-frame-stage {
+  height: calc(100vh - var(--player-h) - 310px);
+  min-height: 360px;
+  background: #0a0c12;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.proxy-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #fff;
+}
+
+.proxy-empty-state {
+  text-align: center;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Emojibase + Twemoji */
+.emoji-picker-anchor {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.emoji-popover {
+  display: none;
+  position: absolute;
+  bottom: 48px;
+  left: 0;
+  width: 300px;
+  background: #141724;
+  border: 1px solid var(--border-bright);
+  border-radius: 14px;
+  padding: 10px;
+  z-index: 55;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  flex-direction: column;
+  gap: 8px;
+}
+.emoji-popover.open {
+  display: flex;
+}
+.emoji-popover input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+  outline: none;
+}
+
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.emoji-cell {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 1.15rem;
+}
+.emoji-cell:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+img.emoji {
+  height: 1.18em;
+  width: 1.18em;
+  margin: 0 0.06em;
+  vertical-align: -0.2em;
+}
+
+/* Synced LRCLIB Lyrics */
+.lyric-line {
+  padding: 5px 8px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.lyric-line.active {
+  color: #fff;
+  background: rgba(124, 92, 255, 0.22);
+  font-weight: 700;
+}
+
 .best-score-tag {
   font-size: 0.76rem;
   color: #70f7b8;
@@ -1147,8 +1452,10 @@ a {
 
 /* Persistent Player Bar */
 .player-bar {
+  position: relative;
+  z-index: 2;
   height: var(--player-h);
-  background: #0c0e15;
+  background: rgba(12, 14, 21, 0.94);
   border-top: 1px solid var(--border);
   padding: 0 18px;
   display: grid;

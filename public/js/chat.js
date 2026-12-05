@@ -30,6 +30,16 @@ function renderMarkdownLite(rawText) {
     .join('');
 }
 
+function applyTwemoji(el) {
+  if (window.twemoji && el) {
+    window.twemoji.parse(el, {
+      folder: 'svg',
+      ext: '.svg',
+      base: 'https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/'
+    });
+  }
+}
+
 export function initChat({ onPlaySongQuery, showToast }) {
   const messagesEl = document.getElementById('chat-messages');
   const formEl = document.getElementById('chat-form');
@@ -37,6 +47,12 @@ export function initChat({ onPlaySongQuery, showToast }) {
   const clearBtn = document.getElementById('btn-clear-chat');
   const providerLabelEl = document.getElementById('chat-provider-label');
   const quickModelSelect = document.getElementById('chat-quick-model');
+
+  // Emojibase picker elements
+  const emojiToggleBtn = document.getElementById('btn-emoji-picker');
+  const emojiPopover = document.getElementById('emoji-popover');
+  const emojiSearchInput = document.getElementById('emoji-search-input');
+  const emojiGridEl = document.getElementById('emoji-grid');
 
   const settingsBtn = document.getElementById('btn-ai-settings');
   const settingsModal = document.getElementById('ai-settings-modal');
@@ -51,6 +67,7 @@ export function initChat({ onPlaySongQuery, showToast }) {
   let config = loadConfig();
   let hasServerNavyKey = false;
   let busy = false;
+  let emojiList = null;
 
   function loadHistory() {
     try {
@@ -63,7 +80,7 @@ export function initChat({ onPlaySongQuery, showToast }) {
       {
         role: 'assistant',
         content:
-          "Hey! I'm **PulseAI** powered by **api.navy** (with automatic fallback). Ask me literally anything — coding, science, math, homework, trivia, or song recommendations!"
+          "Hey! I'm **PulseAI** powered by **api.navy** (with automatic fallback). Ask me anything — coding, science, math, homework, trivia, or song recommendations! ✨🎵"
       }
     ];
   }
@@ -138,8 +155,93 @@ export function initChat({ onPlaySongQuery, showToast }) {
         return `<div class="chat-msg ${msg.role}">${html}</div>`;
       })
       .join('');
+    applyTwemoji(messagesEl);
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
+
+  /* ---------- Emojibase Picker ---------- */
+  async function loadEmojibase() {
+    if (emojiList) return emojiList;
+    emojiGridEl.innerHTML = '<div class="muted" style="grid-column:1/-1;font-size:0.8rem;">Loading Emojibase...</div>';
+    try {
+      const [compactRes, shortRes] = await Promise.all([
+        fetch('https://cdn.jsdelivr.net/npm/emojibase-data@15.3.2/en/compact.json'),
+        fetch('https://cdn.jsdelivr.net/npm/emojibase-data@15.3.2/en/shortcodes/emojibase.json')
+      ]);
+      const compact = await compactRes.json();
+      const shortcodes = shortRes.ok ? await shortRes.json() : {};
+      emojiList = compact
+        .filter((e) => e.unicode && e.label)
+        .map((e) => {
+          const sc = shortcodes[e.hexcode];
+          const scList = Array.isArray(sc) ? sc : sc ? [sc] : [];
+          return {
+            unicode: e.unicode,
+            label: e.label.toLowerCase(),
+            shortcodes: scList.join(' '),
+            searchText: `${e.label} ${scList.join(' ')} ${(e.tags || []).join(' ')}`.toLowerCase()
+          };
+        });
+    } catch {
+      emojiList = ['😀', '😂', '😍', '🔥', '🎵', '🎶', '🎧', '🎮', '✨', '🚀', '💜', '👍', '🎉', '💡'].map(
+        (u) => ({ unicode: u, label: u, shortcodes: '', searchText: u })
+      );
+    }
+    return emojiList;
+  }
+
+  function renderEmojiGrid(filter = '') {
+    if (!emojiList) return;
+    const q = filter.trim().toLowerCase().replace(/^:/, '').replace(/:$/, '');
+    const items = q
+      ? emojiList.filter((e) => e.searchText.includes(q)).slice(0, 72)
+      : emojiList.slice(0, 72);
+
+    if (!items.length) {
+      emojiGridEl.innerHTML = '<div class="muted" style="grid-column:1/-1;font-size:0.8rem;">No matching emoji</div>';
+      return;
+    }
+
+    emojiGridEl.innerHTML = items
+      .map(
+        (e) =>
+          `<button type="button" class="emoji-cell" data-unicode="${escapeHtml(e.unicode)}" title="${escapeHtml(e.label)}${e.shortcodes ? ` (:${escapeHtml(e.shortcodes.split(' ')[0])}:)` : ''}">${e.unicode}</button>`
+      )
+      .join('');
+    applyTwemoji(emojiGridEl);
+  }
+
+  emojiToggleBtn?.addEventListener('click', async () => {
+    const isOpen = emojiPopover.classList.toggle('open');
+    if (isOpen) {
+      await loadEmojibase();
+      renderEmojiGrid(emojiSearchInput.value);
+      emojiSearchInput.focus();
+    }
+  });
+
+  emojiSearchInput?.addEventListener('input', () => {
+    renderEmojiGrid(emojiSearchInput.value);
+  });
+
+  emojiGridEl?.addEventListener('click', (e) => {
+    const cell = e.target.closest('.emoji-cell');
+    if (!cell) return;
+    const u = cell.dataset.unicode;
+    const start = inputEl.selectionStart ?? inputEl.value.length;
+    const end = inputEl.selectionEnd ?? inputEl.value.length;
+    inputEl.value = inputEl.value.slice(0, start) + u + inputEl.value.slice(end);
+    inputEl.focus();
+    const pos = start + u.length;
+    inputEl.setSelectionRange(pos, pos);
+    emojiPopover.classList.remove('open');
+  });
+
+  document.addEventListener('click', (e) => {
+    if (emojiPopover?.classList.contains('open') && !e.target.closest('.emoji-picker-anchor')) {
+      emojiPopover.classList.remove('open');
+    }
+  });
 
   async function sendQuestion(questionText) {
     const trimmed = questionText.trim();
@@ -232,7 +334,7 @@ export function initChat({ onPlaySongQuery, showToast }) {
     history = [
       {
         role: 'assistant',
-        content: 'Started a fresh chat! What would you like to ask?'
+        content: 'Started a fresh chat! What would you like to ask? ✨'
       }
     ];
     saveHistory();

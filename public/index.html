@@ -3,13 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PulseWave — Global Music, Arcade &amp; AI</title>
+  <title>PulseWave — Music, Gmshelf Arcade, Proxy &amp; AI</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Lexend:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
+  <!-- WebGL React Bits-style Background -->
+  <canvas id="webgl-bg-canvas" aria-hidden="true"></canvas>
+
   <div class="app-shell">
     <!-- Sidebar -->
     <aside class="sidebar" id="sidebar">
@@ -29,30 +32,35 @@
         </div>
         <div>
           <div class="brand-name">PulseWave</div>
-          <div class="brand-tag">Music • Arcade • AI</div>
+          <div class="brand-tag">Music • Games • Proxy • AI</div>
         </div>
       </div>
 
       <nav class="nav-menu" aria-label="Main Navigation">
         <button class="nav-item active" data-view="discover">
-          <span class="nav-icon">🏠</span>
+          <i data-lucide="home" class="lu-icon"></i>
           <span>Discover</span>
         </button>
         <button class="nav-item" data-view="search">
-          <span class="nav-icon">🔍</span>
-          <span>Search Any Song</span>
+          <i data-lucide="search" class="lu-icon"></i>
+          <span>Search Music</span>
         </button>
         <button class="nav-item" data-view="library">
-          <span class="nav-icon">💿</span>
+          <i data-lucide="disc-3" class="lu-icon"></i>
           <span>Your Library</span>
         </button>
         <button class="nav-item" data-view="games">
-          <span class="nav-icon">🎮</span>
-          <span>Games Arcade</span>
+          <i data-lucide="gamepad-2" class="lu-icon"></i>
+          <span>Gmshelf Games</span>
           <span class="nav-pill">PLAY</span>
         </button>
+        <button class="nav-item" data-view="proxy">
+          <i data-lucide="globe" class="lu-icon"></i>
+          <span>Web Proxy</span>
+          <span class="nav-pill proxy">WISP</span>
+        </button>
         <button class="nav-item" data-view="chat">
-          <span class="nav-icon">✨</span>
+          <i data-lucide="sparkles" class="lu-icon"></i>
           <span>PulseAI Chat</span>
           <span class="nav-pill ai">AI</span>
         </button>
@@ -74,25 +82,44 @@
         <div class="daily-status-meta" id="daily-status-meta">Checking today's charts...</div>
         <button class="btn-sync-sm" id="btn-sync-daily">Sync Now</button>
       </div>
+
+      <div class="brand-credits-row" aria-label="Powered By">
+        <a href="https://github.com/x8rr/music" target="_blank" rel="noopener noreferrer" title="x8rr/music on GitHub">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+        </a>
+        <a href="https://music.youtube.com" target="_blank" rel="noopener noreferrer" title="YouTube Music">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M12 0C5.376 0 0 5.376 0 12s5.376 12 12 12 12-5.376 12-12S18.624 0 12 0zm0 19.104c-3.924 0-7.104-3.18-7.104-7.104S8.076 4.896 12 4.896s7.104 3.18 7.104 7.104-3.18 7.104-7.104 7.104zm0-13.332c-3.432 0-6.228 2.796-6.228 6.228S8.568 18.228 12 18.228s6.228-2.796 6.228-6.228S15.432 5.772 12 5.772zM9.684 15.54V8.46L15.816 12l-6.132 3.54z"/></svg>
+        </a>
+        <span class="mono-tag">x8rr • Gmshelf • api.navy</span>
+      </div>
     </aside>
 
     <!-- Main Content -->
     <div class="main-area">
       <header class="topbar">
-        <button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Toggle menu">☰</button>
+        <button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Toggle menu">
+          <i data-lucide="menu" class="lu-icon"></i>
+        </button>
         <form class="global-search-form" id="global-search-form">
-          <span class="search-prefix">🔍</span>
+          <i data-lucide="search" class="lu-icon search-prefix"></i>
           <input
             type="search"
             id="global-search-input"
-            placeholder="Play any song in the world... (Press /)"
+            placeholder="Search songs, albums, artists... (Press /)"
             autocomplete="off"
           />
           <button type="submit" class="search-go-btn">Search</button>
         </form>
         <div class="topbar-actions">
+          <select id="bg-preset-select" class="bg-select" title="WebGL Background (React Bits / OGL)">
+            <option value="aurora">BG: Aurora</option>
+            <option value="silk">BG: Silk Veil</option>
+            <option value="particles">BG: Starfield</option>
+            <option value="off">BG: Static</option>
+          </select>
+          <button class="top-chip-btn" id="btn-toggle-oneko" title="Toggle oneko.js cat cursor pet">🐱 Cat Pet</button>
           <span class="today-badge" id="today-badge">Today's Drop</span>
-          <button class="top-chip-btn" data-jump="games">🎮 Arcade</button>
+          <button class="top-chip-btn" data-jump="proxy">🌐 Proxy</button>
           <button class="top-chip-btn accent" data-jump="chat">✨ Ask AI</button>
         </div>
       </header>
@@ -104,11 +131,11 @@
             <div class="hero-content">
               <div class="hero-eyebrow">
                 <span class="live-tag">AUTO-UPDATES DAILY</span>
-                <span id="hero-date-label">Loading today's date...</span>
+                <span id="hero-date-label" class="mono-tag">Loading today's date...</span>
               </div>
               <h1>Any song in the world, refreshed every day.</h1>
               <p>
-                Stream full tracks on demand, explore daily-synced global charts, play instant arcade games, or ask PulseAI anything.
+                Powered by x8rr/music &amp; LRCLIB synced lyrics, Gmshelf Arcade, Scramjet + Stomp Web Proxy, and api.navy AI.
               </p>
               <div class="hero-actions">
                 <button class="btn-primary" id="btn-play-top1">▶ Play Today's #1</button>
@@ -136,7 +163,7 @@
           <div class="track-grid" id="discover-grid"></div>
 
           <div class="section-header recent-header" id="recent-header" style="display:none;">
-            <h2>🕒 Recently Played</h2>
+            <h2>Recently Played</h2>
             <button class="text-btn" id="btn-clear-recent">Clear</button>
           </div>
           <div class="track-row-list" id="recent-list"></div>
@@ -146,12 +173,12 @@
         <section class="view" id="view-search">
           <div class="search-hero-row">
             <div>
-              <h2>Search Any Song in the World</h2>
-              <p class="muted">Find official tracks, remixes, covers, anime OSTs, or rare uploads.</p>
+              <h2>Search Songs, Albums &amp; Artists</h2>
+              <p class="muted">Find official songs, albums, artists, remixes, covers, or anime OSTs.</p>
             </div>
             <div class="search-mode-switch">
-              <button class="mode-btn active" data-mode="smart">⚡ Fast Global</button>
-              <button class="mode-btn" data-mode="youtube">🌐 Deep Audio (Any Track)</button>
+              <button class="mode-btn active" data-mode="smart">⚡ Smart Catalog</button>
+              <button class="mode-btn" data-mode="youtube">🌐 Deep Audio</button>
             </div>
           </div>
 
@@ -159,12 +186,24 @@
             <button class="quick-chip" data-q="The Weeknd Blinding Lights">Blinding Lights</button>
             <button class="quick-chip" data-q="Kendrick Lamar Not Like Us">Not Like Us</button>
             <button class="quick-chip" data-q="Billie Eilish Birds of a Feather">Birds of a Feather</button>
-            <button class="quick-chip" data-q="Daft Punk Instant Crush">Instant Crush</button>
+            <button class="quick-chip" data-q="Daft Punk Random Access Memories">Daft Punk</button>
             <button class="quick-chip" data-q="lofi chill beats">Lo-Fi Chill</button>
             <button class="quick-chip" data-q="Hans Zimmer Interstellar">Interstellar OST</button>
           </div>
 
-          <div id="search-status" class="search-status">Type a song, artist, or lyrics in the search bar above to start playing.</div>
+          <div id="search-status" class="search-status">Type a song, artist, or album in the search bar above to start playing.</div>
+
+          <div id="search-artists-section" style="display:none; margin-bottom: 18px;">
+            <div class="section-header"><h2>Artists</h2></div>
+            <div class="artist-pills" id="search-artists-list"></div>
+          </div>
+
+          <div id="search-albums-section" style="display:none; margin-bottom: 20px;">
+            <div class="section-header"><h2>Albums</h2></div>
+            <div class="album-shelf" id="search-albums-list"></div>
+          </div>
+
+          <div class="section-header" id="search-tracks-header" style="display:none;"><h2>Tracks</h2></div>
           <div class="track-list" id="search-results"></div>
         </section>
 
@@ -188,9 +227,9 @@
             <div class="arcade-hero-top">
               <div>
                 <span class="live-tag arcade">GMSHELF ARCADE</span>
-                <h2>Play Hundreds of Games While Your Music Plays</h2>
+                <h2>Play Thousands of Games While Your Music Plays</h2>
                 <p class="muted">
-                  Powered by <strong>Gmshelf</strong> (Seraph, Truffled &amp; UGS catalogs) + built-in offline classics. Your music keeps playing in the bottom dock!
+                  Powered by <strong>Gmshelf</strong> (Seraph, Truffled &amp; UGS) + built-in offline classics. Music stays running in the bottom dock!
                 </p>
               </div>
               <div class="gmshelf-search-wrap">
@@ -211,6 +250,67 @@
             <span class="section-sub" id="games-section-sub">Loading Gmshelf catalogs...</span>
           </div>
           <div class="games-grid" id="gmshelf-games-grid"></div>
+        </section>
+
+        <!-- WEB PROXY VIEW (Scramjet + Stomp + Epoxy/Libcurl + Wisp) -->
+        <section class="view" id="view-proxy">
+          <div class="proxy-toolbar-card">
+            <div class="proxy-top-row">
+              <div>
+                <span class="live-tag">SCRAMJET • STOMP • BARE-MUX • WISP</span>
+                <h2>Private Web Proxy Browser</h2>
+              </div>
+              <span class="proxy-status-badge ok" id="proxy-status-badge">Ready</span>
+            </div>
+
+            <form class="proxy-url-form" id="proxy-url-form">
+              <div class="proxy-nav-btns">
+                <button type="button" class="icon-btn" id="proxy-back-btn" title="Back">←</button>
+                <button type="button" class="icon-btn" id="proxy-fwd-btn" title="Forward">→</button>
+                <button type="button" class="icon-btn" id="proxy-reload-btn" title="Reload">↻</button>
+              </div>
+              <input type="text" id="proxy-url-input" placeholder="Enter URL or search query (e.g. https://wikipedia.org or duckduckgo.com)..." />
+              <button type="submit" class="btn-primary sm">Go</button>
+              <button type="button" class="btn-secondary sm" id="proxy-fs-btn">Fullscreen</button>
+            </form>
+
+            <div class="proxy-config-row">
+              <label>
+                Engine:
+                <select id="proxy-engine-select">
+                  <option value="scramjet">Scramjet (Mercury Workshop)</option>
+                  <option value="stomp">Stomp / PowerMouse (sysce)</option>
+                </select>
+              </label>
+              <label>
+                Transport:
+                <select id="proxy-transport-select">
+                  <option value="epoxy">Epoxy (bare-mux)</option>
+                  <option value="libcurl">libcurl.js (bare-mux)</option>
+                </select>
+              </label>
+              <label class="wisp-label">
+                Wisp URL:
+                <input type="text" id="proxy-wisp-input" placeholder="wss://..." />
+              </label>
+            </div>
+
+            <div class="proxy-bookmarks">
+              <button type="button" class="quick-chip" data-proxy-bookmark="https://duckduckgo.com">DuckDuckGo</button>
+              <button type="button" class="quick-chip" data-proxy-bookmark="https://en.wikipedia.org">Wikipedia</button>
+              <button type="button" class="quick-chip" data-proxy-bookmark="https://example.com">Example.com</button>
+              <button type="button" class="quick-chip" data-proxy-bookmark="https://poki.com">Poki</button>
+              <button type="button" class="quick-chip" data-proxy-bookmark="https://github.com">GitHub</button>
+            </div>
+          </div>
+
+          <div class="proxy-frame-stage" id="proxy-frame-stage">
+            <div class="proxy-empty-state">
+              <i data-lucide="shield-check" style="width:36px;height:36px;color:#00d4ff;"></i>
+              <h3>Scramjet &amp; Stomp Web Proxy</h3>
+              <p class="muted">Enter any URL above or click a bookmark to browse through Wisp + Epoxy / libcurl.js.</p>
+            </div>
+          </div>
         </section>
 
         <!-- AI CHATBOT VIEW -->
@@ -241,6 +341,13 @@
             <div class="chat-messages" id="chat-messages"></div>
 
             <form class="chat-input-bar" id="chat-form">
+              <div class="emoji-picker-anchor">
+                <button type="button" class="icon-btn" id="btn-emoji-picker" title="Insert emoji (Emojibase)">😀</button>
+                <div class="emoji-popover" id="emoji-popover">
+                  <input type="search" id="emoji-search-input" placeholder="Search emoji or :shortcode:..." />
+                  <div class="emoji-grid" id="emoji-grid"></div>
+                </div>
+              </div>
               <textarea
                 id="chat-input"
                 rows="1"
@@ -259,7 +366,9 @@
     <div class="player-track">
       <div class="player-art-wrap" id="player-art-wrap">
         <img id="player-art" src="" alt="" />
-        <div class="player-art-placeholder" id="player-art-placeholder">🎵</div>
+        <div class="player-art-placeholder" id="player-art-placeholder">
+          <i data-lucide="music" class="lu-icon"></i>
+        </div>
       </div>
       <div class="player-meta">
         <div class="player-title" id="player-title">Ready to Play</div>
@@ -270,11 +379,11 @@
 
     <div class="player-center">
       <div class="player-controls">
-        <button class="ctrl-btn" id="btn-shuffle" title="Shuffle">🔀</button>
-        <button class="ctrl-btn" id="btn-prev" title="Previous">⏮</button>
+        <button class="ctrl-btn" id="btn-shuffle" title="Shuffle"><i data-lucide="shuffle" class="lu-icon"></i></button>
+        <button class="ctrl-btn" id="btn-prev" title="Previous"><i data-lucide="skip-back" class="lu-icon"></i></button>
         <button class="play-main-btn" id="btn-play-pause" title="Play / Pause (Space)">▶</button>
-        <button class="ctrl-btn" id="btn-next" title="Next">⏭</button>
-        <button class="ctrl-btn" id="btn-repeat" title="Repeat">🔁</button>
+        <button class="ctrl-btn" id="btn-next" title="Next"><i data-lucide="skip-forward" class="lu-icon"></i></button>
+        <button class="ctrl-btn" id="btn-repeat" title="Repeat"><i data-lucide="repeat" class="lu-icon"></i></button>
       </div>
       <div class="player-seek-row">
         <span class="time-label" id="time-current">0:00</span>
@@ -285,21 +394,22 @@
 
     <div class="player-right">
       <canvas id="mini-visualizer" width="128" height="34" aria-hidden="true"></canvas>
-      <button class="icon-btn" id="btn-lyrics-drawer" title="Lyrics &amp; Now Playing">🎤</button>
-      <button class="icon-btn" id="btn-queue-drawer" title="Queue">☰</button>
+      <button class="icon-btn" id="btn-lyrics-drawer" title="Synced Lyrics (LRCLIB)"><i data-lucide="mic-2" class="lu-icon"></i></button>
+      <button class="icon-btn" id="btn-queue-drawer" title="Queue"><i data-lucide="list-music" class="lu-icon"></i></button>
       <div class="volume-wrap">
-        <button class="icon-btn" id="btn-mute" title="Mute">🔊</button>
+        <button class="icon-btn" id="btn-mute" title="Mute"><i data-lucide="volume-2" class="lu-icon"></i></button>
         <input type="range" id="volume-slider" min="0" max="1" step="0.01" value="0.85" aria-label="Volume" />
       </div>
     </div>
   </footer>
 
-  <!-- Side Drawer: Queue & Lyrics -->
+  <!-- Side Drawer: Queue & LRCLIB Synced Lyrics & Album/Artist Detail -->
   <aside class="side-drawer" id="side-drawer" aria-hidden="true">
     <div class="drawer-header">
       <div class="drawer-tabs">
         <button class="drawer-tab active" data-dtab="queue">Queue</button>
-        <button class="drawer-tab" data-dtab="lyrics">Lyrics</button>
+        <button class="drawer-tab" data-dtab="lyrics">Synced Lyrics</button>
+        <button class="drawer-tab" data-dtab="collection" id="drawer-tab-collection" style="display:none;">Collection</button>
       </div>
       <button class="icon-btn" id="btn-close-drawer">✕</button>
     </div>
@@ -377,6 +487,8 @@
   <div class="toast-container" id="toast-container"></div>
   <audio id="audio-element" preload="auto"></audio>
 
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@twemoji/api@15.1.0/dist/twemoji.min.js"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

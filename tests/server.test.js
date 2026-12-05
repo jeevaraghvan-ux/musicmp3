@@ -70,6 +70,33 @@ describe('PulseWave API & Static Routes', () => {
     assert.equal(typeof vercelHandler, 'function');
   });
 
+  it('Vercel __route rewrite preserves /api/search + albums + artists and /api/ai/models', async () => {
+    const searchRes = await fetch(`${baseUrl}/api/index.js?__route=/api/search&q=${encodeURIComponent('The Weeknd')}`);
+    assert.equal(searchRes.status, 200);
+    const searchData = await searchRes.json();
+    assert.ok(Array.isArray(searchData.results) && searchData.results.length > 0);
+    assert.ok(Array.isArray(searchData.albums));
+    assert.ok(Array.isArray(searchData.artists));
+
+    const modelsRes = await fetch(`${baseUrl}/api/index.js?__route=/api/ai/models`);
+    assert.equal(modelsRes.status, 200);
+    const modelsData = await modelsRes.json();
+    assert.ok(Array.isArray(modelsData.models) && modelsData.models.length > 0);
+  });
+
+  it('Serves Scramjet, Stomp, Epoxy, libcurl, and oneko vendor assets', async () => {
+    for (const p of [
+      '/sw-scramjet.js',
+      '/vendor/stomp/controller.mjs',
+      '/vendor/proxy/epoxy.mjs',
+      '/vendor/proxy/libcurl.mjs',
+      '/vendor/oneko/oneko.js'
+    ]) {
+      const res = await fetch(`${baseUrl}${p}`);
+      assert.equal(res.status, 200, `${p} should return 200`);
+    }
+  });
+
   it('GET /api/games returns Gmshelf catalog', async () => {
     const res = await fetch(`${baseUrl}/api/games?limit=20`);
     assert.equal(res.status, 200);
