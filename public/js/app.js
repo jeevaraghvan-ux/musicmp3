@@ -6,6 +6,55 @@ import { initProxy } from './proxy.js';
 
 const LIB_STORAGE_KEY = 'pulsewave_library_v1';
 const ONEKO_KEY = 'pulsewave_oneko_v1';
+const CUSTOM_DL_KEY = 'pulsewave_custom_dl_server_v1';
+
+function getDownloadBaseUrl() {
+  const custom = (localStorage.getItem(CUSTOM_DL_KEY) || '').trim().replace(/\/+$/, '');
+  return custom || '';
+}
+
+async function downloadTrack(track) {
+  if (!track) return;
+  const label = `${track.artist ? `${track.artist} - ` : ''}${track.title}`;
+  showToast(`Preparing MP3: "${label}"...`);
+
+  const params = new URLSearchParams();
+  if (track.videoId) params.set('videoId', track.videoId);
+  params.set('q', `${track.artist || ''} ${track.title || ''}`.trim());
+  if (track.title) params.set('title', track.title);
+  if (track.artist) params.set('artist', track.artist);
+  if (track.album) params.set('album', track.album);
+  if (track.artwork) params.set('artwork', track.artwork);
+
+  const url = `${getDownloadBaseUrl()}/api/download?${params.toString()}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Download failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = `${label.replace(/[<>:"/\\|?*]/g, '')}.mp3`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+    showToast(`Downloaded "${label}.mp3"`);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function downloadTrackList(tracks, name = 'album') {
+  if (!tracks?.length) return;
+  showToast(`Starting ${tracks.length} MP3 downloads (${name})...`);
+  for (const t of tracks) {
+    await downloadTrack(t);
+  }
+}
 
 const state = {
   view: 'discover',
@@ -266,6 +315,7 @@ async function playCurrent() {
   const artWrapEl = document.getElementById('player-art-wrap');
   const artEl = document.getElementById('player-art');
   const likeBtn = document.getElementById('btn-like-current');
+  const dlBtn = document.getElementById('btn-download-current');
   const playBtn = document.getElementById('btn-play-pause');
 
   titleEl.classList.remove('idle');
@@ -273,6 +323,7 @@ async function playCurrent() {
   artistEl.textContent = `Loading audio • ${track.artist}`;
   playBtn.textContent = '⏳';
   if (likeBtn) likeBtn.style.display = 'grid';
+  if (dlBtn) dlBtn.style.display = 'grid';
 
   if (track.artwork) {
     artEl.src = track.artwork;
@@ -492,6 +543,7 @@ function renderHitsInto(container, tracks, listKey) {
       </div>
       <div class="hit-right">
         <div class="hit-hover-actions">
+          <button class="mini-action-btn" data-action="download" title="Download MP3">⬇</button>
           <button class="mini-action-btn" data-action="queue" title="Add to queue">+</button>
           <button class="mini-action-btn" data-action="like" title="Like">${isLiked(t.id) ? '♥' : '♡'}</button>
         </div>
@@ -536,6 +588,7 @@ function renderTrackRows(container, tracks, listKey) {
         <div class="track-row-sub">${escapeHtml(t.artist)} • ${escapeHtml(t.album || 'Single')}</div>
       </div>
       <div class="track-row-actions">
+        <button class="mini-action-btn" data-action="download" title="Download MP3">⬇ MP3</button>
         <button class="mini-action-btn" data-action="queue" title="Add to queue">+ Queue</button>
         <button class="mini-action-btn" data-action="playlist" title="Add to playlist">+ Playlist</button>
         <button class="mini-action-btn" data-action="like" title="Like">${isLiked(t.id) ? '♥' : '♡'}</button>
@@ -546,28 +599,54 @@ function renderTrackRows(container, tracks, listKey) {
     .join('');
 }
 
-/* ---------- Search ---------- */
+/* ---------- Full-Page Album / Artist View ---------- */
+function renderCollectionView() {
+  const heroEl = document.getElementById('collection-hero');
+  const tracksEl = document.getElementById('collection-page-tracks');
+  const c = state.collectionData;
+  if (!c || c.loading) {
+    heroEl.innerHTML = '<div class="muted">Loading album / artist...</div>';
+    tracksEl.innerHTML = '';
+    return;
+  }
+  if (c.error) {
+    heroEl.innerHTML = `<div class="muted">${escapeHtml(c.error)}</div>`;
+    tracksEl.innerHTML = '';
+    return;
+  }
+
+  heroEl.innerHTML = `
+    ${c.artwork ? `<img src="${escapeHtml(c.artwork)}" alt="${escapeHtml(c.title)}" />` : ''}
+    <div class="collection-meta">
+      <h1>${escapeHtml(c.title)}</h1>
+      <div class="muted">${escapeHtml(c.subtitle)} • ${c.tracks.length} tracks</div>
+      <div class="collection-actions">
+        <button class="btn-primary sm" id="btn-col-play-all">▶ play all</button>
+        <button class="btn-secondary sm" id="btn-col-dl-all">⬇ download all mp3s</button>
+      </div>
+    </div>
+  `;
+  renderTrackRows(tracksEl, c.tracks || [], 'collection');
+}
+
 async function openCollection(type, id) {
-  const tabBtn = document.getElementById('drawer-tab-collection');
-  tabBtn.style.display = 'inline-block';
-  state.drawerTab = 'collection';
   state.collectionData = { loading: true };
-  document.getElementById('side-drawer').classList.add('open');
-  renderDrawerBody();
+  switchView('collection');
+  renderCollectionView();
   try {
     const res = await fetch(`/api/music/${type}?id=${encodeURIComponent(id)}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to load');
     state.collectionData = {
       title: data.album?.title || data.artist?.name || 'Collection',
-      subtitle: data.album ? `${data.album.artist} • ${data.album.year || ''}` : data.artist?.genre || '',
+      subtitle: data.album ? `${data.album.artist}${data.album.year ? ` • ${data.album.year}` : ''}` : data.artist?.genre || '',
       artwork: data.album?.artwork || data.artist?.artwork || '',
       tracks: data.tracks || []
     };
   } catch (err) {
     state.collectionData = { error: err.message };
   }
-  renderDrawerBody();
+  renderCollectionView();
 }
 
 async function performSearch(query, autoPlayFirst = false) {
@@ -714,8 +793,9 @@ function renderLibraryView() {
       <div class="playlist-card">
         <h3>${escapeHtml(pl.name)}</h3>
         <div class="muted" style="font-size:0.82rem;">${pl.tracks.length} tracks</div>
-        <div style="display:flex;gap:8px;margin-top:8px;">
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
           <button class="btn-primary sm" data-play-pl="${idx}">▶ Play</button>
+          <button class="btn-secondary sm" data-dl-pl="${idx}">⬇ MP3s</button>
           <button class="btn-secondary sm" data-del-pl="${idx}">Delete</button>
         </div>
       </div>`
@@ -870,7 +950,10 @@ function handleTrackInteraction(e, listOverride = null) {
   const actionBtn = e.target.closest('[data-action]');
   const action = actionBtn?.dataset.action;
 
-  if (action === 'queue') {
+  if (action === 'download') {
+    e.stopPropagation();
+    downloadTrack(track);
+  } else if (action === 'queue') {
     e.stopPropagation();
     addToQueue(track);
   } else if (action === 'playlist') {
@@ -1070,6 +1153,40 @@ function setupEvents() {
   });
 
   document.getElementById('btn-like-current').addEventListener('click', () => toggleLike(currentTrack()));
+  document.getElementById('btn-download-current')?.addEventListener('click', () => downloadTrack(currentTrack()));
+
+  // Full-page album/artist actions
+  document.getElementById('collection-hero')?.addEventListener('click', (e) => {
+    if (e.target.id === 'btn-col-play-all' && state.collectionData?.tracks?.length) {
+      playTrackFromList(state.collectionData.tracks, 0);
+    } else if (e.target.id === 'btn-col-dl-all' && state.collectionData?.tracks?.length) {
+      downloadTrackList(state.collectionData.tracks, state.collectionData.title);
+    }
+  });
+  document.getElementById('collection-page-tracks')?.addEventListener('click', (e) => {
+    handleTrackInteraction(e, state.collectionData?.tracks || []);
+  });
+
+  // Quick Settings Popover
+  const qsBtn = document.getElementById('btn-quick-settings');
+  const qsPop = document.getElementById('quick-settings-popover');
+  const dlInput = document.getElementById('custom-dl-server-input');
+  if (dlInput) {
+    dlInput.value = localStorage.getItem(CUSTOM_DL_KEY) || '';
+    dlInput.addEventListener('change', () => {
+      localStorage.setItem(CUSTOM_DL_KEY, dlInput.value.trim());
+      showToast('Custom download server saved');
+    });
+  }
+  qsBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    qsPop?.classList.toggle('open');
+  });
+  document.addEventListener('click', (e) => {
+    if (qsPop?.classList.contains('open') && !e.target.closest('.settings-popover-anchor')) {
+      qsPop.classList.remove('open');
+    }
+  });
 
   // Drawer
   document.getElementById('btn-queue-drawer').addEventListener('click', () => openDrawer('queue'));
@@ -1121,6 +1238,13 @@ function setupEvents() {
     if (playPl) {
       const pl = state.playlists[Number(playPl.dataset.playPl)];
       if (pl?.tracks.length) playTrackFromList(pl.tracks, 0);
+      else showToast('Playlist is empty');
+      return;
+    }
+    const dlPl = e.target.closest('[data-dl-pl]');
+    if (dlPl) {
+      const pl = state.playlists[Number(dlPl.dataset.dlPl)];
+      if (pl?.tracks.length) downloadTrackList(pl.tracks, pl.name);
       else showToast('Playlist is empty');
       return;
     }
@@ -1184,6 +1308,7 @@ function setupOnekoToggle() {
 
   const applyOneko = () => {
     btn.classList.toggle('accent', enabled);
+    btn.textContent = enabled ? 'on' : 'off';
     const existing = document.getElementById('oneko');
     if (enabled) {
       if (existing) {

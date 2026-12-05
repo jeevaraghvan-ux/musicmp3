@@ -46,19 +46,6 @@
       </div>
 
       <div class="top-nav-right">
-        <button class="nav-util-btn" id="btn-sync-daily" title="Daily charts auto-sync">
-          <span class="pulse-dot"></span>
-          <span id="daily-status-meta">daily sync</span>
-        </button>
-        <button class="nav-util-btn" id="btn-toggle-oneko" title="Toggle oneko.js cat pet">
-          <span>🐱</span>
-        </button>
-        <select id="bg-preset-select" class="bg-select" title="WebGL Background">
-          <option value="silk">silk</option>
-          <option value="aurora">aurora</option>
-          <option value="particles">stars</option>
-          <option value="off">static</option>
-        </select>
         <form class="global-search-form" id="global-search-form">
           <i data-lucide="search" class="lu-icon search-prefix"></i>
           <input
@@ -68,6 +55,38 @@
             autocomplete="off"
           />
         </form>
+
+        <div class="settings-popover-anchor">
+          <button class="nav-back-btn" id="btn-quick-settings" title="Appearance, Sync &amp; Download Settings">
+            <i data-lucide="sliders-horizontal" class="lu-icon"></i>
+          </button>
+          <div class="quick-settings-popover" id="quick-settings-popover">
+            <div class="qs-row">
+              <span>daily charts</span>
+              <button class="btn-secondary sm" id="btn-sync-daily">
+                <span class="pulse-dot" style="display:inline-block;margin-right:5px;"></span>
+                <span id="daily-status-meta">sync now</span>
+              </button>
+            </div>
+            <div class="qs-row">
+              <span>background</span>
+              <select id="bg-preset-select" class="bg-select">
+                <option value="silk">silk</option>
+                <option value="aurora">aurora</option>
+                <option value="particles">stars</option>
+                <option value="off">static</option>
+              </select>
+            </div>
+            <div class="qs-row">
+              <span>cat pet (oneko)</span>
+              <button class="btn-secondary sm" id="btn-toggle-oneko">off</button>
+            </div>
+            <label class="qs-col">
+              <span>custom download server (for Vercel)</span>
+              <input type="url" id="custom-dl-server-input" placeholder="http://localhost:3000" />
+            </label>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -135,6 +154,12 @@
 
         <div class="section-header" id="search-tracks-header" style="display:none;"><h2>songs</h2></div>
         <div class="track-list" id="search-results"></div>
+      </section>
+
+      <!-- FULL-PAGE ALBUM / ARTIST VIEW -->
+      <section class="view" id="view-collection">
+        <div class="collection-hero" id="collection-hero"></div>
+        <div class="track-list" id="collection-page-tracks"></div>
       </section>
 
       <!-- LIBRARY VIEW -->
@@ -318,6 +343,7 @@
 
     <div class="player-right">
       <canvas id="mini-visualizer" width="96" height="26" aria-hidden="true" style="display:none;"></canvas>
+      <button class="icon-btn" id="btn-download-current" title="Download MP3" style="display:none;"><i data-lucide="download" class="lu-icon"></i></button>
       <button class="icon-btn" id="btn-lyrics-drawer" title="Synced Lyrics (LRCLIB)"><i data-lucide="mic-2" class="lu-icon"></i></button>
       <button class="icon-btn" id="btn-queue-drawer" title="Queue"><i data-lucide="list-music" class="lu-icon"></i></button>
       <div class="volume-wrap">

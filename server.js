@@ -9,6 +9,7 @@ import {
   getAlbumTracks,
   getArtistTopTracks,
   proxyAudioStream,
+  downloadTaggedMp3,
   fetchLyrics,
   resolvePlayback
 } from './lib/music.js';
@@ -45,6 +46,7 @@ function sendJson(res, status, data) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
     'Cache-Control': 'no-store'
   });
   res.end(body);
@@ -213,6 +215,10 @@ export async function handleRequest(req, res) {
 
     if (pathname === '/api/stream' && req.method === 'GET') {
       return await proxyAudioStream(req, res, searchParams);
+    }
+
+    if (pathname === '/api/download' && req.method === 'GET') {
+      return await downloadTaggedMp3(req, res, searchParams);
     }
 
     if (pathname === '/api/lyrics' && req.method === 'GET') {

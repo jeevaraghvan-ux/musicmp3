@@ -65,6 +65,18 @@ describe('PulseWave API & Static Routes', () => {
     assert.ok(data.videoId);
   });
 
+  it('GET /api/download streams a tagged MP3 attachment when yt-dlp is present', async () => {
+    const res = await fetch(
+      `${baseUrl}/api/download?videoId=J7p4bzqLvCw&title=${encodeURIComponent('Blinding Lights')}&artist=${encodeURIComponent('The Weeknd')}&album=${encodeURIComponent('After Hours')}`
+    );
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'audio/mpeg');
+    assert.match(res.headers.get('content-disposition') || '', /The Weeknd - Blinding Lights\.mp3/);
+    const buf = Buffer.from(await res.arrayBuffer());
+    assert.ok(buf.length > 10000, 'Downloaded MP3 should have audio payload');
+    assert.equal(buf.subarray(0, 3).toString('ascii'), 'ID3');
+  });
+
   it('Vercel api/index.js handler handles requests cleanly', async () => {
     const { default: vercelHandler } = await import('../api/index.js');
     assert.equal(typeof vercelHandler, 'function');
