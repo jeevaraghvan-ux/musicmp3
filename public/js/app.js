@@ -1,8 +1,8 @@
-import { MiniVisualizer } from './visualizer.js?v=20261205r4';
-import { initGames } from './games.js?v=20261205r4';
-import { initChat } from './chat.js?v=20261205r4';
-import { initBackgrounds } from './backgrounds.js?v=20261205r4';
-import { initProxy } from './proxy.js?v=20261205r4';
+import { MiniVisualizer } from './visualizer.js?v=20261205r5';
+import { initGames } from './games.js?v=20261205r5';
+import { initChat } from './chat.js?v=20261205r5';
+import { initBackgrounds } from './backgrounds.js?v=20261205r5';
+import { initProxy } from './proxy.js?v=20261205r5';
 
 const LIB_STORAGE_KEY = 'pulsewave_library_v1';
 const ONEKO_KEY = 'pulsewave_oneko_v1';
@@ -28,14 +28,81 @@ function loadExternalScript(src) {
   });
 }
 
+let epoxyDlClient = null;
+
+async function fetchViaWispEpoxy(targetUrl) {
+  if (!epoxyDlClient) {
+    const mod = await import('/vendor/proxy/epoxy.mjs');
+    const Epoxy = mod.default;
+    const savedProxy = (() => {
+      try {
+        return JSON.parse(localStorage.getItem('pulsewave_proxy_settings_v1') || '{}');
+      } catch {
+        return {};
+      }
+    })();
+    const wisp = savedProxy.wispUrl || 'wss://holywisp.fracit.al/';
+    epoxyDlClient = new Epoxy({ wisp });
+    await epoxyDlClient.init();
+  }
+  const resp = await epoxyDlClient.request(
+    new URL(targetUrl),
+    'GET',
+    null,
+    [['user-agent', navigator.userAgent]],
+    undefined
+  );
+  if (!resp || resp.status >= 400) {
+    throw new Error(`Wisp proxy HTTP ${resp?.status || 'error'}`);
+  }
+  const r = new Response(resp.body, { status: resp.status });
+  return r.arrayBuffer();
+}
+
+async function fetchAudioViaClientWisp(baseUrl, params) {
+  let vid = params.get('videoId');
+  if (!vid) {
+    const res = await fetch(`${baseUrl}/api/resolve?q=${encodeURIComponent(params.get('q') || '')}`);
+    const data = await res.json();
+    vid = data.videoId;
+  }
+  if (!vid) throw new Error('Could not resolve videoId for download');
+
+  const hosts = ['yt.chocolatemoo53.com', 'inv.nadeko.net', 'yewtu.be'];
+  for (const host of hosts) {
+    try {
+      const buf = await fetchViaWispEpoxy(
+        `https://${host}/latest_version?id=${encodeURIComponent(vid)}&itag=140&local=true`
+      );
+      if (buf.byteLength > 10000) return { buffer: buf, audioFormat: 'mp4' };
+    } catch {
+      // Try adaptiveFormats via CORS-enabled Invidious JSON + Epoxy fetch
+    }
+    try {
+      const infoRes = await fetch(`https://${host}/api/v1/videos/${encodeURIComponent(vid)}?fields=adaptiveFormats`);
+      if (infoRes.ok) {
+        const info = await infoRes.json();
+        const af = (info.adaptiveFormats || []).find((f) => f.url && (f.type || '').includes('audio/mp4'));
+        if (af?.url) {
+          const buf = await fetchViaWispEpoxy(af.url);
+          if (buf.byteLength > 10000) return { buffer: buf, audioFormat: 'mp4' };
+        }
+      }
+    } catch {
+      // Try next host
+    }
+  }
+  throw new Error('Could not fetch audio stream from mirrors or Wisp');
+}
+
 async function fetchDownloadBuffer(baseUrl, params, onProgress) {
   const CHUNK_SIZE = 2 * 1024 * 1024;
   const firstRes = await fetch(`${baseUrl}/api/download?${params.toString()}`, {
     headers: { Range: `bytes=0-${CHUNK_SIZE - 1}` }
   });
   if (!firstRes.ok && firstRes.status !== 206) {
-    const errData = await firstRes.json().catch(() => ({}));
-    throw new Error(errData.error || `Download failed (${firstRes.status})`);
+    // Fallback to browser-side Wisp/Epoxy relay if Vercel datacenter IP was blocked
+    return fetchAudioViaClientWisp(baseUrl, params);
   }
 
   const audioFormat = (firstRes.headers.get('x-audio-format') || '').toLowerCase();
@@ -62,7 +129,9 @@ async function fetchDownloadBuffer(baseUrl, params, onProgress) {
     const r = await fetch(`${baseUrl}/api/download?${params.toString()}`, {
       headers: { Range: `bytes=${offset}-${nextEnd}` }
     });
-    if (!r.ok && r.status !== 206) throw new Error(`Chunk failed (${r.status})`);
+    if (!r.ok && r.status !== 206) {
+      return fetchAudioViaClientWisp(baseUrl, params);
+    }
     parts.push(new Uint8Array(await r.arrayBuffer()));
     offset = nextEnd + 1;
     onProgress?.(Math.round((offset / totalBytes) * 100));

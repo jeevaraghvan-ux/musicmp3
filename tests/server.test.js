@@ -115,6 +115,22 @@ describe('PulseWave API & Static Routes', () => {
     }
   });
 
+  it('GET /api/search finds brand-new albums like Don Toliver NITROUS', async () => {
+    const res = await fetch(`${baseUrl}/api/search?q=${encodeURIComponent('don toliver nitrous')}`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(Array.isArray(data.albums) && data.albums.length > 0, 'albums should not be empty');
+    assert.ok(
+      data.albums.some((a) => a.title.toUpperCase().includes('NITROUS')),
+      'NITROUS album should appear in search results'
+    );
+    const nitrous = data.albums.find((a) => a.title.toUpperCase().includes('NITROUS'));
+    const albRes = await fetch(`${baseUrl}/api/music/album?id=${encodeURIComponent(nitrous.id)}`);
+    assert.equal(albRes.status, 200);
+    const albData = await albRes.json();
+    assert.ok(Array.isArray(albData.tracks) && albData.tracks.length >= 10, 'NITROUS album should load tracks');
+  });
+
   it('GET /api/games returns Gmshelf catalog', async () => {
     const res = await fetch(`${baseUrl}/api/games?limit=20`);
     assert.equal(res.status, 200);
