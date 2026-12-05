@@ -84,8 +84,14 @@ describe('PulseWave API & Static Routes', () => {
     assert.ok(Array.isArray(modelsData.models) && modelsData.models.length > 0);
   });
 
-  it('Serves Scramjet, Stomp, Epoxy, libcurl, and oneko vendor assets', async () => {
+  it('Serves Scramjet, Stomp, Epoxy, libcurl, oneko, and all frontend JS modules', async () => {
     for (const p of [
+      '/js/app.js',
+      '/js/chat.js',
+      '/js/games.js',
+      '/js/proxy.js',
+      '/js/backgrounds.js',
+      '/js/visualizer.js',
       '/sw-scramjet.js',
       '/vendor/stomp/controller.mjs',
       '/vendor/proxy/epoxy.mjs',

@@ -284,7 +284,7 @@ async function playCurrent() {
     const resolved = await res.json();
     if (!res.ok) throw new Error(resolved.error || 'Track lookup failed');
 
-    if (resolved.mode === 'yt-embed') {
+    if (resolved.mode === 'yt-embed' || resolved.mode === 'yt-search') {
       activeEngine = 'yt';
       audio.pause();
       audio.removeAttribute('src');
@@ -292,7 +292,11 @@ async function playCurrent() {
       player.setVolume(Math.round(audio.volume * 100));
       if (audio.muted) player.mute();
       else player.unMute();
-      player.loadVideoById(resolved.videoId);
+      if (resolved.mode === 'yt-search') {
+        player.loadPlaylist({ listType: 'search', list: resolved.query });
+      } else {
+        player.loadVideoById(resolved.videoId);
+      }
       artistEl.textContent = track.artist;
       playBtn.textContent = '⏸';
       visualizer.start();
