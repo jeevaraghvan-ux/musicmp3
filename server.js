@@ -2,15 +2,16 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { searchMusic, proxyAudioStream, fetchLyrics } from './lib/music.js';
+import { searchMusic, proxyAudioStream, fetchLyrics, resolvePlayback } from './lib/music.js';
 import { getDailyCharts, refreshDailyCharts, startDailyScheduler } from './lib/dailyUpdater.js';
 import { generateChatReply, getNavyModels } from './lib/ai.js';
 import { queryGmshelfGames } from './lib/games.js';
+import { getDataDir } from './lib/storage.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = getDataDir();
 const LIBRARY_FILE = path.join(DATA_DIR, 'user-library.json');
 
 const MIME_TYPES = {
@@ -35,6 +36,12 @@ function sendJson(res, status, data) {
 }
 
 async function readJsonBody(req, maxBytes = 1024 * 1024) {
+  if (req.body && typeof req.body === 'object') {
+    return req.body;
+  }
+  if (typeof req.body === 'string') {
+    return req.body ? JSON.parse(req.body) : {};
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -69,14 +76,18 @@ async function readUserLibrary() {
 }
 
 async function writeUserLibrary(payload) {
-  await fs.mkdir(DATA_DIR, { recursive: true });
   const safe = {
     liked: Array.isArray(payload.liked) ? payload.liked.slice(0, 500) : [],
     playlists: Array.isArray(payload.playlists) ? payload.playlists.slice(0, 100) : [],
     recent: Array.isArray(payload.recent) ? payload.recent.slice(0, 50) : [],
     highScores: payload.highScores && typeof payload.highScores === 'object' ? payload.highScores : {}
   };
-  await fs.writeFile(LIBRARY_FILE, JSON.stringify(safe, null, 2), 'utf8');
+  try {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    await fs.writeFile(LIBRARY_FILE, JSON.stringify(safe, null, 2), 'utf8');
+  } catch {
+    // Ignore read-only filesystem errors
+  }
   return safe;
 }
 
@@ -122,97 +133,108 @@ async function serveStatic(res, pathname) {
   }
 }
 
-export function createAppServer() {
-  return http.createServer(async (req, res) => {
-    const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    const { pathname, searchParams } = urlObj;
+export async function handleRequest(req, res) {
+  const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const { pathname, searchParams } = urlObj;
 
-    try {
-      if (pathname === '/api/health' && req.method === 'GET') {
-        return sendJson(res, 200, { ok: true, time: new Date().toISOString() });
-      }
-
-      if (pathname === '/api/daily' && req.method === 'GET') {
-        const charts = await getDailyCharts();
-        return sendJson(res, 200, charts);
-      }
-
-      if (pathname === '/api/daily/refresh' && req.method === 'POST') {
-        const charts = await refreshDailyCharts();
-        return sendJson(res, 200, charts);
-      }
-
-      if (pathname === '/api/search' && req.method === 'GET') {
-        const q = searchParams.get('q') || '';
-        const mode = searchParams.get('mode') || 'smart';
-        if (!q.trim()) {
-          return sendJson(res, 200, { query: q, results: [] });
-        }
-        const results = await searchMusic(q, mode);
-        return sendJson(res, 200, { query: q, mode, results });
-      }
-
-      if (pathname === '/api/stream' && req.method === 'GET') {
-        return await proxyAudioStream(req, res, searchParams);
-      }
-
-      if (pathname === '/api/lyrics' && req.method === 'GET') {
-        const artist = searchParams.get('artist') || '';
-        const title = searchParams.get('title') || '';
-        const lyrics = await fetchLyrics(artist, title);
-        return sendJson(res, 200, lyrics);
-      }
-
-      if (pathname === '/api/ai/models' && req.method === 'GET') {
-        const models = await getNavyModels();
-        return sendJson(res, 200, {
-          models,
-          hasEnvKey: Boolean(process.env.NAVY_API_KEY || process.env.API_NAVY_KEY)
-        });
-      }
-
-      if (pathname === '/api/games' && req.method === 'GET') {
-        const source = searchParams.get('source') || 'all';
-        const search = searchParams.get('search') || '';
-        const limit = searchParams.get('limit') || '120';
-        const data = await queryGmshelfGames({ source, search, limit });
-        return sendJson(res, 200, data);
-      }
-
-      if (pathname === '/api/chat' && req.method === 'POST') {
-        const body = await readJsonBody(req);
-        const result = await generateChatReply({
-          messages: body.messages,
-          config: body.config || {}
-        });
-        return sendJson(res, 200, result);
-      }
-
-      if (pathname === '/api/library' && req.method === 'GET') {
-        const lib = await readUserLibrary();
-        return sendJson(res, 200, lib);
-      }
-
-      if (pathname === '/api/library' && req.method === 'PUT') {
-        const body = await readJsonBody(req, 4 * 1024 * 1024);
-        const saved = await writeUserLibrary(body);
-        return sendJson(res, 200, saved);
-      }
-
-      if (pathname.startsWith('/api/')) {
-        return sendJson(res, 404, { error: 'API endpoint not found' });
-      }
-
-      return await serveStatic(res, pathname);
-    } catch (err) {
-      if (!res.headersSent) {
-        sendJson(res, 500, { error: err?.message || 'Internal server error' });
-      } else if (!res.writableEnded) {
-        res.end();
-      }
+  try {
+    if (pathname === '/api/health' && req.method === 'GET') {
+      return sendJson(res, 200, { ok: true, vercel: Boolean(process.env.VERCEL), time: new Date().toISOString() });
     }
-  });
+
+    if (pathname === '/api/daily' && req.method === 'GET') {
+      const charts = await getDailyCharts();
+      return sendJson(res, 200, charts);
+    }
+
+    if (pathname === '/api/daily/refresh' && req.method === 'POST') {
+      const charts = await refreshDailyCharts();
+      return sendJson(res, 200, charts);
+    }
+
+    if (pathname === '/api/search' && req.method === 'GET') {
+      const q = searchParams.get('q') || '';
+      const mode = searchParams.get('mode') || 'smart';
+      if (!q.trim()) {
+        return sendJson(res, 200, { query: q, results: [] });
+      }
+      const results = await searchMusic(q, mode);
+      return sendJson(res, 200, { query: q, mode, results });
+    }
+
+    if (pathname === '/api/resolve' && req.method === 'GET') {
+      const videoId = searchParams.get('videoId') || '';
+      const query = searchParams.get('q') || '';
+      const resolved = await resolvePlayback({ videoId, query });
+      return sendJson(res, 200, resolved);
+    }
+
+    if (pathname === '/api/stream' && req.method === 'GET') {
+      return await proxyAudioStream(req, res, searchParams);
+    }
+
+    if (pathname === '/api/lyrics' && req.method === 'GET') {
+      const artist = searchParams.get('artist') || '';
+      const title = searchParams.get('title') || '';
+      const lyrics = await fetchLyrics(artist, title);
+      return sendJson(res, 200, lyrics);
+    }
+
+    if (pathname === '/api/ai/models' && req.method === 'GET') {
+      const models = await getNavyModels();
+      return sendJson(res, 200, {
+        models,
+        hasEnvKey: Boolean(process.env.NAVY_API_KEY || process.env.API_NAVY_KEY)
+      });
+    }
+
+    if (pathname === '/api/games' && req.method === 'GET') {
+      const source = searchParams.get('source') || 'all';
+      const search = searchParams.get('search') || '';
+      const limit = searchParams.get('limit') || '120';
+      const data = await queryGmshelfGames({ source, search, limit });
+      return sendJson(res, 200, data);
+    }
+
+    if (pathname === '/api/chat' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = await generateChatReply({
+        messages: body.messages,
+        config: body.config || {}
+      });
+      return sendJson(res, 200, result);
+    }
+
+    if (pathname === '/api/library' && req.method === 'GET') {
+      const lib = await readUserLibrary();
+      return sendJson(res, 200, lib);
+    }
+
+    if (pathname === '/api/library' && req.method === 'PUT') {
+      const body = await readJsonBody(req, 4 * 1024 * 1024);
+      const saved = await writeUserLibrary(body);
+      return sendJson(res, 200, saved);
+    }
+
+    if (pathname.startsWith('/api/')) {
+      return sendJson(res, 404, { error: 'API endpoint not found' });
+    }
+
+    return await serveStatic(res, pathname);
+  } catch (err) {
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: err?.message || 'Internal server error' });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }
 }
+
+export function createAppServer() {
+  return http.createServer(handleRequest);
+}
+
+export default handleRequest;
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {

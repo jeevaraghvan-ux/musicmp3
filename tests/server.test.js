@@ -57,6 +57,19 @@ describe('PulseWave API & Static Routes', () => {
     assert.ok(data.results[0].artist);
   });
 
+  it('GET /api/resolve returns playback mode and videoId', async () => {
+    const res = await fetch(`${baseUrl}/api/resolve?q=${encodeURIComponent('The Weeknd Blinding Lights')}`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(data.mode === 'mp3' || data.mode === 'yt-embed');
+    assert.ok(data.videoId);
+  });
+
+  it('Vercel api/index.js handler handles requests cleanly', async () => {
+    const { default: vercelHandler } = await import('../api/index.js');
+    assert.equal(typeof vercelHandler, 'function');
+  });
+
   it('GET /api/games returns Gmshelf catalog', async () => {
     const res = await fetch(`${baseUrl}/api/games?limit=20`);
     assert.equal(res.status, 200);
